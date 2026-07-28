@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:camera/camera.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:patram/core/security/secure_storage.dart';
 import 'package:patram/features/scanner/data/datasources/camera_data_source.dart';
 import 'package:patram/features/scanner/data/datasources/camera_plugin_data_source.dart';
 import 'package:patram/features/scanner/data/datasources/document_crop_engine.dart';
@@ -11,6 +12,7 @@ import 'package:patram/features/scanner/data/datasources/gallery_data_source.dar
 import 'package:patram/features/scanner/data/datasources/opencv_document_engine.dart';
 import 'package:patram/features/scanner/data/repositories/document_crop_repository_impl.dart';
 import 'package:patram/features/scanner/data/repositories/document_detection_repository_impl.dart';
+import 'package:patram/features/scanner/data/repositories/encrypted_scanner_recovery_repository.dart';
 import 'package:patram/features/scanner/data/repositories/scanner_repository_impl.dart';
 import 'package:patram/features/scanner/domain/entities/captured_page.dart';
 import 'package:patram/features/scanner/domain/entities/document_detection.dart';
@@ -20,6 +22,7 @@ import 'package:patram/features/scanner/domain/entities/scanner_controls.dart';
 import 'package:patram/features/scanner/domain/entities/scanner_failure.dart';
 import 'package:patram/features/scanner/domain/repositories/document_crop_repository.dart';
 import 'package:patram/features/scanner/domain/repositories/document_detection_repository.dart';
+import 'package:patram/features/scanner/domain/repositories/scanner_recovery_repository.dart';
 import 'package:patram/features/scanner/domain/repositories/scanner_repository.dart';
 import 'package:patram/features/scanner/domain/usecases/capture_page.dart';
 import 'package:patram/features/scanner/domain/usecases/control_document_detection.dart';
@@ -37,6 +40,16 @@ final _cameraDataSourceProvider = Provider.autoDispose<CameraDataSource>((ref) {
 final scannerPageLimitProvider = Provider<int>((ref) {
   return ScanBatch.absoluteMaximumPages;
 });
+
+final scannerRecoveryScopeProvider = Provider<String>((ref) => 'document');
+
+final scannerRecoveryRepositoryProvider =
+    Provider.autoDispose<ScannerRecoveryRepository>((ref) {
+      return EncryptedScannerRecoveryRepository(
+        ref.watch(secureStorageProvider),
+        ref.watch(scannerRecoveryScopeProvider),
+      );
+    });
 
 final _galleryDataSourceProvider = Provider.autoDispose<GalleryDataSource>((
   ref,
@@ -110,6 +123,7 @@ final scannerPreviewControllerProvider =
 final class ScannerController extends Notifier<ScannerState> {
   late final ScannerRepository _scannerRepository;
   late final DocumentDetectionRepository _detectionRepository;
+  late final ScannerRecoveryRepository _recoveryRepository;
   late final StartScanner _startScanner;
   late final PauseScanner _pauseScanner;
   late final CapturePage _capturePage;
@@ -138,6 +152,7 @@ final class ScannerController extends Notifier<ScannerState> {
   ScannerState build() {
     _scannerRepository = ref.watch(scannerRepositoryProvider);
     _detectionRepository = ref.watch(documentDetectionRepositoryProvider);
+    _recoveryRepository = ref.watch(scannerRecoveryRepositoryProvider);
     final cropRepository = ref.watch(documentCropRepositoryProvider);
     _startScanner = StartScanner(_scannerRepository);
     _pauseScanner = PauseScanner(_scannerRepository);
@@ -162,7 +177,7 @@ final class ScannerController extends Notifier<ScannerState> {
       unawaited(_detectionSubscription.cancel());
       unawaited(_disposeResources());
     });
-    unawaited(Future<void>.microtask(initialize));
+    unawaited(Future<void>.microtask(_initializeWithRecovery));
     return ScannerState.initial(
       maximumPages: ref.watch(scannerPageLimitProvider),
     );
@@ -279,6 +294,7 @@ final class ScannerController extends Notifier<ScannerState> {
       return;
     }
     state = state.copyWith(cropDraft: draft.updateCorner(corner, point));
+    _persistLater(state.batch, state.cropDraft);
   }
 
   /// Rotates the retained original and its crop proposal clockwise.
@@ -288,6 +304,7 @@ final class ScannerController extends Notifier<ScannerState> {
       return;
     }
     state = state.copyWith(cropDraft: draft.rotateClockwise());
+    _persistLater(state.batch, state.cropDraft);
   }
 
   /// Discards the original and returns to live capture.
@@ -299,6 +316,7 @@ final class ScannerController extends Notifier<ScannerState> {
     state = state.copyWith(status: ScannerStatus.processing, failure: null);
     try {
       await _discardCropReview(draft);
+      _persistLater(state.batch, null);
       if (!ref.mounted) {
         return;
       }
@@ -324,11 +342,15 @@ final class ScannerController extends Notifier<ScannerState> {
     }
     state = state.copyWith(status: ScannerStatus.confirmingCrop, failure: null);
     try {
-      final page = await _confirmCropReview(draft);
+      final confirmed = await _confirmCropReview(draft);
+      final page = await _recoveryRepository.securePreparedPage(confirmed);
       if (!ref.mounted) {
         return;
       }
       final batch = state.batch.add(page);
+      await _recoveryRepository.save(
+        ScannerRecoverySnapshot(batch: batch, cropDraft: null),
+      );
       if (!batch.canAddPage) {
         state = state.copyWith(
           status: ScannerStatus.pageLimitReached,
@@ -366,6 +388,8 @@ final class ScannerController extends Notifier<ScannerState> {
       );
     }
   }
+
+  Future<void> clearRecovery() => _recoveryRepository.clear();
 
   /// Toggles continuous flash when supported by the active camera.
   Future<void> toggleFlash() async {
@@ -493,6 +517,27 @@ final class ScannerController extends Notifier<ScannerState> {
     if (_externalPickerActive || _lifecycleTransitionActive) {
       return;
     }
+    if (lifecycleState == AppLifecycleState.resumed) {
+      try {
+        final recovered = await _recoveryRepository.read(
+          maximumPages: state.batch.maximumPages,
+        );
+        if (recovered != null && ref.mounted) {
+          state = state.copyWith(
+            batch: recovered.batch,
+            cropDraft: recovered.cropDraft,
+            status: recovered.cropDraft == null
+                ? state.status
+                : ScannerStatus.reviewingCrop,
+          );
+          if (recovered.cropDraft != null) {
+            return;
+          }
+        }
+      } on Object {
+        return;
+      }
+    }
     if (state.status == ScannerStatus.reviewingCrop ||
         state.status == ScannerStatus.processing ||
         state.status == ScannerStatus.confirmingCrop ||
@@ -561,7 +606,11 @@ final class ScannerController extends Notifier<ScannerState> {
     );
     late final CropReviewDraft draft;
     try {
-      draft = await _createCropReview(page);
+      final created = await _createCropReview(page);
+      draft = await _recoveryRepository.secureCropDraft(created);
+      await _recoveryRepository.save(
+        ScannerRecoverySnapshot(batch: state.batch, cropDraft: draft),
+      );
     } on ScannerFailure {
       await _discardScannerAssetSafely(page.uri);
       rethrow;
@@ -695,5 +744,46 @@ final class ScannerController extends Notifier<ScannerState> {
   Future<void> _disposeResources() async {
     await _detectionRepository.dispose();
     await _scannerRepository.dispose();
+  }
+
+  Future<void> _initializeWithRecovery() async {
+    ScannerRecoverySnapshot? recovered;
+    try {
+      recovered = await _recoveryRepository.read(
+        maximumPages: ref.read(scannerPageLimitProvider),
+      );
+    } on Object {
+      recovered = null;
+    }
+    await initialize();
+    if (!ref.mounted || recovered == null) {
+      return;
+    }
+    if (recovered.cropDraft != null) {
+      await _stopDetectionSafely();
+      await _pauseScannerSafely();
+      if (!ref.mounted) {
+        return;
+      }
+      state = state.copyWith(
+        status: ScannerStatus.reviewingCrop,
+        batch: recovered.batch,
+        cropDraft: recovered.cropDraft,
+        liveDetection: null,
+        previewRevision: state.previewRevision + 1,
+      );
+      return;
+    }
+    state = state.copyWith(batch: recovered.batch);
+  }
+
+  void _persistLater(ScanBatch batch, CropReviewDraft? cropDraft) {
+    unawaited(
+      _recoveryRepository
+          .save(ScannerRecoverySnapshot(batch: batch, cropDraft: cropDraft))
+          .onError((_, _) {
+            return;
+          }),
+    );
   }
 }

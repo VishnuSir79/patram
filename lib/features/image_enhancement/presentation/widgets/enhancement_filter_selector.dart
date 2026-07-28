@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:patram/app/theme/spacing.dart';
+import 'package:patram/core/localization/patram_localizations.dart';
 import 'package:patram/features/document_session/domain/entities/session_image.dart';
 
 /// Horizontally scrollable, accessible selector for stable filter presets.
@@ -25,7 +26,10 @@ class EnhancementFilterSelector extends StatelessWidget {
   Widget build(BuildContext context) {
     return Semantics(
       container: true,
-      label: 'Document filters',
+      label: context.patramText(
+        english: 'Document filters',
+        hindi: 'दस्तावेज़ फ़िल्टर',
+      ),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
@@ -33,7 +37,7 @@ class EnhancementFilterSelector extends StatelessWidget {
           children: [
             for (final filter in SessionEnhancementFilter.values) ...[
               ChoiceChip(
-                label: Text(_label(filter)),
+                label: Text(enhancementFilterLabel(context, filter)),
                 selected: selectedFilter == filter,
                 onSelected: enabled
                     ? (selected) {
@@ -53,18 +57,38 @@ class EnhancementFilterSelector extends StatelessWidget {
   }
 }
 
-String enhancementFilterLabel(SessionEnhancementFilter filter) {
-  return _label(filter);
-}
-
-String _label(SessionEnhancementFilter filter) {
+String enhancementFilterLabel(
+  BuildContext context,
+  SessionEnhancementFilter filter,
+) {
   return switch (filter) {
-    SessionEnhancementFilter.original => 'Original',
-    SessionEnhancementFilter.auto => 'Auto',
-    SessionEnhancementFilter.magicColor => 'Magic Color',
-    SessionEnhancementFilter.color => 'Color',
-    SessionEnhancementFilter.blackAndWhite => 'Black & White',
-    SessionEnhancementFilter.grayscale => 'Grayscale',
-    SessionEnhancementFilter.photo => 'Photo',
+    SessionEnhancementFilter.original => context.patramText(
+      english: 'Original',
+      hindi: 'मूल',
+    ),
+    SessionEnhancementFilter.auto => context.patramText(
+      english: 'Auto',
+      hindi: 'स्वचालित',
+    ),
+    SessionEnhancementFilter.magicColor => context.patramText(
+      english: 'Magic Color',
+      hindi: 'मैजिक कलर',
+    ),
+    SessionEnhancementFilter.color => context.patramText(
+      english: 'Color',
+      hindi: 'रंगीन',
+    ),
+    SessionEnhancementFilter.blackAndWhite => context.patramText(
+      english: 'Black & White',
+      hindi: 'काला और सफ़ेद',
+    ),
+    SessionEnhancementFilter.grayscale => context.patramText(
+      english: 'Grayscale',
+      hindi: 'ग्रे-स्केल',
+    ),
+    SessionEnhancementFilter.photo => context.patramText(
+      english: 'Photo',
+      hindi: 'फ़ोटो',
+    ),
   };
 }

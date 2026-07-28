@@ -1,22 +1,42 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:patram/app/theme/radius.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:patram/app/theme/spacing.dart';
+import 'package:patram/core/localization/patram_localizations.dart';
 import 'package:patram/core/widgets/app_search_bar.dart';
 import 'package:patram/core/widgets/empty_state.dart';
+import 'package:patram/core/widgets/error_view.dart';
+import 'package:patram/core/widgets/loading_view.dart';
 import 'package:patram/core/widgets/patram_app_bar.dart';
 import 'package:patram/core/widgets/patram_scaffold.dart';
-import 'package:patram/core/widgets/section_header.dart';
+import 'package:patram/core/widgets/secondary_button.dart';
+import 'package:patram/features/library/domain/entities/library_document.dart';
+import 'package:patram/features/library/presentation/providers/library_provider.dart';
+import 'package:patram/features/library/presentation/providers/library_state.dart';
+import 'package:patram/features/library/presentation/widgets/library_document_card.dart';
 
-class LibraryPage extends StatefulWidget {
-  const LibraryPage({required this.onScanDocument, super.key});
+class LibraryPage extends ConsumerStatefulWidget {
+  const LibraryPage({
+    required this.onScanDocument,
+    required this.onSmartId,
+    required this.onOpenDocument,
+    required this.onTrash,
+    this.onSettings,
+    super.key,
+  });
 
   final VoidCallback onScanDocument;
+  final VoidCallback onSmartId;
+  final ValueChanged<LibraryDocument> onOpenDocument;
+  final VoidCallback onTrash;
+  final VoidCallback? onSettings;
 
   @override
-  State<LibraryPage> createState() => _LibraryPageState();
+  ConsumerState<LibraryPage> createState() => _LibraryPageState();
 }
 
-class _LibraryPageState extends State<LibraryPage> {
+class _LibraryPageState extends ConsumerState<LibraryPage> {
   final _searchFocusNode = FocusNode();
 
   @override
@@ -27,18 +47,28 @@ class _LibraryPageState extends State<LibraryPage> {
 
   @override
   Widget build(BuildContext context) {
+    final state = ref.watch(libraryControllerProvider);
+    final controller = ref.read(libraryControllerProvider.notifier);
     return PatramScaffold(
       appBar: PatramAppBar(
         title: 'Patram',
         actions: [
           IconButton(
-            tooltip: 'Search documents',
+            tooltip: context.patramText(english: 'Trash', hindi: 'ट्रैश'),
+            onPressed: widget.onTrash,
+            icon: const Icon(Icons.delete_outline_rounded),
+          ),
+          IconButton(
+            tooltip: context.patramText(
+              english: 'Search documents',
+              hindi: 'दस्तावेज़ खोजें',
+            ),
             onPressed: _searchFocusNode.requestFocus,
             icon: const Icon(Icons.search_rounded),
           ),
           IconButton(
-            tooltip: 'Settings',
-            onPressed: () => _showSettings(context),
+            tooltip: context.patramText(english: 'Settings', hindi: 'सेटिंग्स'),
+            onPressed: widget.onSettings,
             icon: const Icon(Icons.settings_outlined),
           ),
         ],
@@ -49,111 +79,383 @@ class _LibraryPageState extends State<LibraryPage> {
         AppSpacing.lg,
         AppSpacing.hero,
       ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: widget.onScanDocument,
+        icon: const Icon(Icons.document_scanner_outlined),
+        label: Text(
+          context.patramText(
+            english: 'Scan Document',
+            hindi: 'दस्तावेज़ स्कैन करें',
+          ),
+        ),
+      ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           AppSearchBar(
-            hintText: 'Search your documents',
-            semanticLabel: 'Search documents',
-            focusNode: _searchFocusNode,
-          ),
-          const Expanded(
-            child: EmptyState(
-              icon: Icons.description_outlined,
-              title: 'No documents yet',
-              message:
-                  'Scan a document to make it searchable and keep it on this device.',
+            hintText: context.patramText(
+              english: 'Search your documents',
+              hindi: 'अपने दस्तावेज़ खोजें',
             ),
+            semanticLabel: context.patramText(
+              english: 'Search documents',
+              hindi: 'दस्तावेज़ खोजें',
+            ),
+            focusNode: _searchFocusNode,
+            onChanged: controller.setQuery,
           ),
+          const SizedBox(height: AppSpacing.sm),
+          _LibraryControls(state: state, controller: controller),
+          if (state.isMutating) const LinearProgressIndicator(),
+          if (state.failureMessage case final message?)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.xs),
+              child: Text(
+                message,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+          const SizedBox(height: AppSpacing.xs),
+          Expanded(child: _body(state, controller)),
         ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: widget.onScanDocument,
-        icon: const Icon(Icons.document_scanner_outlined),
-        label: const Text('Scan Document'),
       ),
     );
   }
 
-  Future<void> _showSettings(BuildContext context) {
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (context) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.xl,
-              AppSpacing.xs,
-              AppSpacing.xl,
-              AppSpacing.xxl,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const SectionHeader(title: 'Settings'),
-                const SizedBox(height: AppSpacing.xl),
-                const _SettingSummary(
-                  icon: Icons.lock_outline_rounded,
-                  title: 'Storage',
-                  value: 'Local only',
+  Widget _body(LibraryState state, LibraryController controller) {
+    return switch (state.status) {
+      LibraryStatus.loading => LoadingView(
+        message: context.patramText(
+          english: 'Opening your library…',
+          hindi: 'आपकी लाइब्रेरी खोली जा रही है…',
+        ),
+      ),
+      LibraryStatus.failure => ErrorView(
+        title: context.patramText(
+          english: 'Library unavailable',
+          hindi: 'लाइब्रेरी उपलब्ध नहीं है',
+        ),
+        message:
+            state.failureMessage ?? 'Your local documents could not be read.',
+        retryLabel: context.patramText(
+          english: 'Try Again',
+          hindi: 'फिर प्रयास करें',
+        ),
+        onRetry: () => unawaited(controller.refresh()),
+      ),
+      LibraryStatus.ready when state.documents.isEmpty => EmptyState(
+        icon: Icons.description_outlined,
+        title: context.patramText(
+          english: 'No documents yet',
+          hindi: 'अभी कोई दस्तावेज़ नहीं है',
+        ),
+        message: context.patramText(
+          english:
+              'Scan a document to make it searchable and keep it on this device.',
+          hindi:
+              'दस्तावेज़ को खोजने योग्य बनाने और इसी डिवाइस पर रखने के लिए स्कैन करें।',
+        ),
+        action: SecondaryButton(
+          label: context.patramText(
+            english: 'Smart ID Mode',
+            hindi: 'स्मार्ट आईडी मोड',
+          ),
+          icon: Icons.badge_outlined,
+          expand: false,
+          onPressed: widget.onSmartId,
+        ),
+      ),
+      LibraryStatus.ready when state.visibleDocuments.isEmpty => EmptyState(
+        icon: Icons.search_off_rounded,
+        title: context.patramText(
+          english: 'No matching documents',
+          hindi: 'कोई मेल खाता दस्तावेज़ नहीं मिला',
+        ),
+        message: context.patramText(
+          english: 'Try a different search or library filter.',
+          hindi: 'कोई दूसरी खोज या लाइब्रेरी फ़िल्टर आज़माएँ।',
+        ),
+      ),
+      LibraryStatus.ready => RefreshIndicator(
+        onRefresh: controller.refresh,
+        child: state.view == LibraryView.grid
+            ? GridView.builder(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.only(bottom: AppSpacing.hero),
+                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                  maxCrossAxisExtent: 260,
+                  mainAxisSpacing: AppSpacing.sm,
+                  crossAxisSpacing: AppSpacing.sm,
+                  childAspectRatio: 0.78,
                 ),
-                const SizedBox(height: AppSpacing.sm),
-                const _SettingSummary(
-                  icon: Icons.contrast_rounded,
-                  title: 'Appearance',
-                  value: 'Follows device settings',
+                itemCount: state.visibleDocuments.length,
+                itemBuilder: (context, index) => _card(
+                  state.visibleDocuments[index],
+                  isGrid: true,
+                  controller: controller,
                 ),
-              ],
+              )
+            : ListView.separated(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.only(bottom: AppSpacing.hero),
+                itemCount: state.visibleDocuments.length,
+                separatorBuilder: (_, _) =>
+                    const SizedBox(height: AppSpacing.xs),
+                itemBuilder: (context, index) => _card(
+                  state.visibleDocuments[index],
+                  isGrid: false,
+                  controller: controller,
+                ),
+              ),
+      ),
+    };
+  }
+
+  Widget _card(
+    LibraryDocument document, {
+    required bool isGrid,
+    required LibraryController controller,
+  }) {
+    return LibraryDocumentCard(
+      document: document,
+      isGrid: isGrid,
+      onOpen: () => _openDocument(document, controller),
+      onAction: (action) => _handleAction(action, document, controller),
+    );
+  }
+
+  Future<void> _openDocument(
+    LibraryDocument document,
+    LibraryController controller,
+  ) async {
+    await controller.markOpened(document.documentId);
+    if (!mounted) {
+      return;
+    }
+    widget.onOpenDocument(document);
+  }
+
+  Future<void> _handleAction(
+    LibraryDocumentAction action,
+    LibraryDocument document,
+    LibraryController controller,
+  ) async {
+    try {
+      switch (action) {
+        case LibraryDocumentAction.rename:
+          final title = await _requestTitle(document.title);
+          if (title != null) {
+            await controller.rename(document.documentId, title);
+          }
+        case LibraryDocumentAction.duplicate:
+          await controller.duplicate(document.documentId);
+        case LibraryDocumentAction.favorite:
+          await controller.toggleFavorite(document);
+        case LibraryDocumentAction.delete:
+          if (await _confirmDelete(document.title)) {
+            await controller.delete(document.documentId);
+          }
+      }
+    } on Object {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              context.patramText(
+                english: 'The document could not be changed.',
+                hindi: 'दस्तावेज़ बदला नहीं जा सका।',
+              ),
             ),
           ),
         );
-      },
-    );
+      }
+    }
   }
-}
 
-class _SettingSummary extends StatelessWidget {
-  const _SettingSummary({
-    required this.icon,
-    required this.title,
-    required this.value,
-  });
-
-  final IconData icon;
-  final String title;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-
-    return Container(
-      padding: const EdgeInsets.all(AppSpacing.md),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(AppRadius.control),
-        border: Border.all(color: colors.outlineVariant),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: colors.primary),
-          const SizedBox(width: AppSpacing.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: textTheme.bodyLarge),
-                const SizedBox(height: AppSpacing.xxs),
-                Text(value, style: textTheme.bodyMedium),
-              ],
+  Future<String?> _requestTitle(String initial) async {
+    final text = TextEditingController(text: initial);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(
+          context.patramText(
+            english: 'Rename document',
+            hindi: 'दस्तावेज़ का नाम बदलें',
+          ),
+        ),
+        content: TextField(
+          controller: text,
+          autofocus: true,
+          maxLength: 100,
+          textInputAction: TextInputAction.done,
+          decoration: InputDecoration(
+            labelText: context.patramText(
+              english: 'Document title',
+              hindi: 'दस्तावेज़ शीर्षक',
+            ),
+          ),
+          onSubmitted: (value) {
+            if (value.trim().isNotEmpty) {
+              Navigator.of(context).pop(value.trim());
+            }
+          },
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(
+              context.patramText(english: 'Cancel', hindi: 'रद्द करें'),
+            ),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (text.text.trim().isNotEmpty) {
+                Navigator.of(context).pop(text.text.trim());
+              }
+            },
+            child: Text(
+              context.patramText(english: 'Rename', hindi: 'नाम बदलें'),
             ),
           ),
         ],
       ),
+    );
+    text.dispose();
+    return result;
+  }
+
+  Future<bool> _confirmDelete(String title) async {
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(
+              context.patramText(
+                english: 'Delete document?',
+                hindi: 'दस्तावेज़ हटाएँ?',
+              ),
+            ),
+            content: Text(
+              context.patramText(
+                english:
+                    '“$title” will move to Trash and can be restored for 30 days.',
+                hindi:
+                    '“$title” ट्रैश में जाएगा और 30 दिनों तक वापस लाया जा सकता है।',
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(false),
+                child: Text(
+                  context.patramText(english: 'Cancel', hindi: 'रद्द करें'),
+                ),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(true),
+                child: Text(
+                  context.patramText(english: 'Delete', hindi: 'हटाएँ'),
+                ),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+}
+
+class _LibraryControls extends StatelessWidget {
+  const _LibraryControls({required this.state, required this.controller});
+
+  final LibraryState state;
+  final LibraryController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: LibraryFilter.values
+                  .map((filter) {
+                    final label = switch (filter) {
+                      LibraryFilter.all => context.patramText(
+                        english: 'All',
+                        hindi: 'सभी',
+                      ),
+                      LibraryFilter.favorites => context.patramText(
+                        english: 'Favorites',
+                        hindi: 'पसंदीदा',
+                      ),
+                      LibraryFilter.recent => context.patramText(
+                        english: 'Recent',
+                        hindi: 'हाल के',
+                      ),
+                    };
+                    return Padding(
+                      padding: const EdgeInsets.only(right: AppSpacing.xs),
+                      child: FilterChip(
+                        label: Text(label),
+                        selected: state.filter == filter,
+                        onSelected: (_) => controller.setFilter(filter),
+                      ),
+                    );
+                  })
+                  .toList(growable: false),
+            ),
+          ),
+        ),
+        PopupMenuButton<LibrarySort>(
+          tooltip: context.patramText(
+            english: 'Sort documents',
+            hindi: 'दस्तावेज़ क्रमबद्ध करें',
+          ),
+          initialValue: state.sort,
+          onSelected: controller.setSort,
+          icon: const Icon(Icons.sort_rounded),
+          itemBuilder: (context) => [
+            PopupMenuItem(
+              value: LibrarySort.recentlyUpdated,
+              child: Text(
+                context.patramText(
+                  english: 'Recently updated',
+                  hindi: 'हाल में अपडेट किए गए',
+                ),
+              ),
+            ),
+            PopupMenuItem(
+              value: LibrarySort.title,
+              child: Text(
+                context.patramText(english: 'Title', hindi: 'शीर्षक'),
+              ),
+            ),
+            PopupMenuItem(
+              value: LibrarySort.dateCreated,
+              child: Text(
+                context.patramText(
+                  english: 'Date created',
+                  hindi: 'बनाने की तारीख',
+                ),
+              ),
+            ),
+          ],
+        ),
+        IconButton(
+          tooltip: state.view == LibraryView.list
+              ? context.patramText(english: 'Grid view', hindi: 'ग्रिड दृश्य')
+              : context.patramText(english: 'List view', hindi: 'सूची दृश्य'),
+          onPressed: () => controller.setView(
+            state.view == LibraryView.list
+                ? LibraryView.grid
+                : LibraryView.list,
+          ),
+          icon: Icon(
+            state.view == LibraryView.list
+                ? Icons.grid_view_rounded
+                : Icons.view_list_rounded,
+          ),
+        ),
+      ],
     );
   }
 }

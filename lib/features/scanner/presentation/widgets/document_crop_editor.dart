@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:patram/app/theme/spacing.dart';
+import 'package:patram/core/localization/patram_localizations.dart';
 import 'package:patram/features/scanner/domain/entities/document_geometry.dart';
 import 'package:patram/features/scanner/domain/entities/prepared_page.dart';
 
@@ -125,15 +126,35 @@ class _CropHandle extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final label = switch (corner) {
-      DocumentCorner.topLeft => 'Top left crop corner',
-      DocumentCorner.topRight => 'Top right crop corner',
-      DocumentCorner.bottomRight => 'Bottom right crop corner',
-      DocumentCorner.bottomLeft => 'Bottom left crop corner',
+      DocumentCorner.topLeft => context.patramText(
+        english: 'Top left crop corner',
+        hindi: 'ऊपरी बायाँ क्रॉप कोना',
+      ),
+      DocumentCorner.topRight => context.patramText(
+        english: 'Top right crop corner',
+        hindi: 'ऊपरी दायाँ क्रॉप कोना',
+      ),
+      DocumentCorner.bottomRight => context.patramText(
+        english: 'Bottom right crop corner',
+        hindi: 'निचला दायाँ क्रॉप कोना',
+      ),
+      DocumentCorner.bottomLeft => context.patramText(
+        english: 'Bottom left crop corner',
+        hindi: 'निचला बायाँ क्रॉप कोना',
+      ),
     };
-    final moveLeft = CustomSemanticsAction(label: 'Move left');
-    final moveRight = CustomSemanticsAction(label: 'Move right');
-    final moveUp = CustomSemanticsAction(label: 'Move up');
-    final moveDown = CustomSemanticsAction(label: 'Move down');
+    final moveLeft = CustomSemanticsAction(
+      label: context.patramText(english: 'Move left', hindi: 'बाएँ ले जाएँ'),
+    );
+    final moveRight = CustomSemanticsAction(
+      label: context.patramText(english: 'Move right', hindi: 'दाएँ ले जाएँ'),
+    );
+    final moveUp = CustomSemanticsAction(
+      label: context.patramText(english: 'Move up', hindi: 'ऊपर ले जाएँ'),
+    );
+    final moveDown = CustomSemanticsAction(
+      label: context.patramText(english: 'Move down', hindi: 'नीचे ले जाएँ'),
+    );
 
     void nudge(double horizontalDirection, double verticalDirection) {
       onDelta(
@@ -148,9 +169,14 @@ class _CropHandle extends StatelessWidget {
       container: true,
       focusable: true,
       label: label,
-      value:
-          '${(point.x * 100).round()} percent from left, '
-          '${(point.y * 100).round()} percent from top',
+      value: context.patramText(
+        english:
+            '${(point.x * 100).round()} percent from left, '
+            '${(point.y * 100).round()} percent from top',
+        hindi:
+            'बाएँ से ${(point.x * 100).round()} प्रतिशत, '
+            'ऊपर से ${(point.y * 100).round()} प्रतिशत',
+      ),
       customSemanticsActions: {
         moveLeft: () => nudge(-1, 0),
         moveRight: () => nudge(1, 0),

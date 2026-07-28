@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:patram/app/theme/spacing.dart';
+import 'package:patram/core/localization/patram_localizations.dart';
 import 'package:patram/core/widgets/primary_button.dart';
 import 'package:patram/core/widgets/secondary_button.dart';
 import 'package:patram/features/document_session/presentation/providers/document_session_provider.dart';
@@ -42,12 +43,18 @@ class ImageEnhancementSheet extends ConsumerWidget {
               children: [
                 Expanded(
                   child: Text(
-                    'Enhance page $pageNumber',
+                    context.patramText(
+                      english: 'Enhance page $pageNumber',
+                      hindi: 'पृष्ठ $pageNumber सुधारें',
+                    ),
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Close enhancement editor',
+                  tooltip: context.patramText(
+                    english: 'Close enhancement editor',
+                    hindi: 'सुधार संपादक बंद करें',
+                  ),
                   onPressed: state.isBusy
                       ? null
                       : () => Navigator.of(context).pop(),
@@ -94,11 +101,23 @@ class ImageEnhancementSheet extends ConsumerWidget {
               children: [
                 SecondaryButton(
                   label: state.isShowingOriginal
-                      ? 'Show enhanced'
-                      : 'Show original',
+                      ? context.patramText(
+                          english: 'Show enhanced',
+                          hindi: 'सुधरी छवि दिखाएँ',
+                        )
+                      : context.patramText(
+                          english: 'Show original',
+                          hindi: 'मूल दिखाएँ',
+                        ),
                   semanticLabel: state.isShowingOriginal
-                      ? 'Show enhanced preview'
-                      : 'Show image before enhancement',
+                      ? context.patramText(
+                          english: 'Show enhanced preview',
+                          hindi: 'सुधरा पूर्वावलोकन दिखाएँ',
+                        )
+                      : context.patramText(
+                          english: 'Show image before enhancement',
+                          hindi: 'सुधार से पहले की छवि दिखाएँ',
+                        ),
                   icon: Icons.compare_rounded,
                   expand: false,
                   onPressed: state.isBusy
@@ -108,16 +127,26 @@ class ImageEnhancementSheet extends ConsumerWidget {
                         ),
                 ),
                 SecondaryButton(
-                  label: 'Reset',
+                  label: context.patramText(
+                    english: 'Reset',
+                    hindi: 'रीसेट करें',
+                  ),
                   icon: Icons.restart_alt_rounded,
                   expand: false,
                   onPressed: state.isBusy ? null : controller.reset,
                 ),
                 if (session.pages.length > 1)
                   SecondaryButton(
-                    label: 'Apply to all ${session.pages.length} pages',
-                    semanticLabel:
-                        'Apply selected filter to all ${session.pages.length} pages',
+                    label: context.patramText(
+                      english: 'Apply to all ${session.pages.length} pages',
+                      hindi: 'सभी ${session.pages.length} पृष्ठों पर लागू करें',
+                    ),
+                    semanticLabel: context.patramText(
+                      english:
+                          'Apply selected filter to all ${session.pages.length} pages',
+                      hindi:
+                          'चुना फ़िल्टर सभी ${session.pages.length} पृष्ठों पर लागू करें',
+                    ),
                     icon: Icons.layers_rounded,
                     expand: false,
                     onPressed: state.isBusy
@@ -125,13 +154,22 @@ class ImageEnhancementSheet extends ConsumerWidget {
                         : () => _applyAll(context, controller),
                   ),
                 PrimaryButton(
-                  label: 'Apply to page',
-                  semanticLabel: 'Apply selected filter to current page',
+                  label: context.patramText(
+                    english: 'Apply to page',
+                    hindi: 'पृष्ठ पर लागू करें',
+                  ),
+                  semanticLabel: context.patramText(
+                    english: 'Apply selected filter to current page',
+                    hindi: 'चुना फ़िल्टर वर्तमान पृष्ठ पर लागू करें',
+                  ),
                   icon: Icons.check_rounded,
                   expand: false,
                   isLoading:
                       state.status == ImageEnhancementStatus.applyingCurrent,
-                  loadingSemanticLabel: 'Applying filter to current page',
+                  loadingSemanticLabel: context.patramText(
+                    english: 'Applying filter to current page',
+                    hindi: 'फ़िल्टर वर्तमान पृष्ठ पर लागू हो रहा है',
+                  ),
                   onPressed: state.isBusy
                       ? null
                       : () => _applyCurrent(context, controller),
@@ -153,7 +191,14 @@ class ImageEnhancementSheet extends ConsumerWidget {
       return;
     }
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Filter applied to this page.')),
+      SnackBar(
+        content: Text(
+          context.patramText(
+            english: 'Filter applied to this page.',
+            hindi: 'फ़िल्टर इस पृष्ठ पर लागू हो गया।',
+          ),
+        ),
+      ),
     );
   }
 
@@ -166,7 +211,14 @@ class ImageEnhancementSheet extends ConsumerWidget {
       return;
     }
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Filter applied to all pages.')),
+      SnackBar(
+        content: Text(
+          context.patramText(
+            english: 'Filter applied to all pages.',
+            hindi: 'फ़िल्टर सभी पृष्ठों पर लागू हो गया।',
+          ),
+        ),
+      ),
     );
   }
 }
@@ -182,8 +234,14 @@ class _BatchProgress extends StatelessWidget {
     final progress = total == 0 ? null : completed / total;
     return Semantics(
       liveRegion: true,
-      label: 'Enhancing page ${completed + 1} of $total',
-      value: '$completed of $total complete',
+      label: context.patramText(
+        english: 'Enhancing page ${completed + 1} of $total',
+        hindi: 'पृष्ठ ${completed + 1}, कुल $total सुधारा जा रहा है',
+      ),
+      value: context.patramText(
+        english: '$completed of $total complete',
+        hindi: '$total में से $completed पूरे',
+      ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(
           AppSpacing.lg,
@@ -210,9 +268,14 @@ class _EnhancementFailureNotice extends StatelessWidget {
   Widget build(BuildContext context) {
     final message = switch (failure.kind) {
       ImageEnhancementFailureKind.invalidSource ||
-      ImageEnhancementFailureKind.sourceUnavailable =>
-        'The source image is no longer available.',
-      _ => 'Patram could not apply that image treatment.',
+      ImageEnhancementFailureKind.sourceUnavailable => context.patramText(
+        english: 'The source image is no longer available.',
+        hindi: 'मूल छवि अब उपलब्ध नहीं है।',
+      ),
+      _ => context.patramText(
+        english: 'Patram could not apply that image treatment.',
+        hindi: 'Patram यह छवि सुधार लागू नहीं कर सका।',
+      ),
     };
     return Semantics(
       liveRegion: true,
@@ -229,7 +292,10 @@ class _EnhancementFailureNotice extends StatelessWidget {
             children: [
               Expanded(child: Text(message)),
               IconButton(
-                tooltip: 'Dismiss enhancement error',
+                tooltip: context.patramText(
+                  english: 'Dismiss enhancement error',
+                  hindi: 'सुधार त्रुटि हटाएँ',
+                ),
                 onPressed: onDismiss,
                 icon: const Icon(Icons.close_rounded),
               ),

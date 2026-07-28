@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:patram/app/theme/radius.dart';
 import 'package:patram/app/theme/spacing.dart';
+import 'package:patram/core/localization/patram_localizations.dart';
 import 'package:patram/core/widgets/empty_state.dart';
 import 'package:patram/core/widgets/patram_app_bar.dart';
 import 'package:patram/core/widgets/patram_scaffold.dart';
@@ -18,6 +21,8 @@ import 'package:patram/features/document_session/presentation/widgets/session_im
 import 'package:patram/features/document_session/presentation/widgets/session_page_actions.dart';
 import 'package:patram/features/document_session/presentation/widgets/session_thumbnail_strip.dart';
 import 'package:patram/features/image_enhancement/presentation/widgets/image_enhancement_sheet.dart';
+import 'package:patram/features/premium/domain/entities/premium_entitlement.dart';
+import 'package:patram/features/premium/presentation/providers/premium_provider.dart';
 
 /// Reviews, orders, and reversibly adjusts pages before downstream processing.
 class SessionReviewPage extends ConsumerStatefulWidget {
@@ -25,6 +30,8 @@ class SessionReviewPage extends ConsumerStatefulWidget {
   const SessionReviewPage({
     required this.onAddPage,
     required this.onContinue,
+    required this.onReplacePage,
+    required this.onUpgrade,
     super.key,
   });
 
@@ -33,6 +40,12 @@ class SessionReviewPage extends ConsumerStatefulWidget {
 
   /// Hands the approved session to the next application boundary.
   final ValueChanged<ScanSession> onContinue;
+
+  /// Opens a one-page capture used to replace the selected page.
+  final VoidCallback onReplacePage;
+
+  /// Opens the Premium upgrade flow for locked page-editing operations.
+  final VoidCallback onUpgrade;
 
   @override
   ConsumerState<SessionReviewPage> createState() => _SessionReviewPageState();
@@ -66,6 +79,10 @@ class _SessionReviewPageState extends ConsumerState<SessionReviewPage> {
     final state = ref.watch(documentSessionControllerProvider);
     final controller = ref.read(documentSessionControllerProvider.notifier);
     final session = state.session;
+    final entitlement = ref.watch(premiumEntitlementProvider);
+    final canInsert = entitlement.allows(PremiumFeature.insertPages);
+    final canDelete = entitlement.allows(PremiumFeature.deletePages);
+    final canReplace = entitlement.allows(PremiumFeature.replacePages);
     ref.listen<int>(
       documentSessionControllerProvider.select(
         (value) => value.session?.currentPageIndex ?? -1,
@@ -81,15 +98,24 @@ class _SessionReviewPageState extends ConsumerState<SessionReviewPage> {
 
     return PatramScaffold(
       appBar: PatramAppBar(
-        title: 'Review Pages',
+        title: context.patramText(
+          english: 'Review Pages',
+          hindi: 'पृष्ठों की समीक्षा',
+        ),
         actions: [
           IconButton(
-            tooltip: 'Undo page change',
+            tooltip: context.patramText(
+              english: 'Undo page change',
+              hindi: 'पृष्ठ बदलाव वापस लें',
+            ),
             onPressed: state.canUndo ? controller.undo : null,
             icon: const Icon(Icons.undo_rounded),
           ),
           IconButton(
-            tooltip: 'Redo page change',
+            tooltip: context.patramText(
+              english: 'Redo page change',
+              hindi: 'पृष्ठ बदलाव फिर लागू करें',
+            ),
             onPressed: state.canRedo ? controller.redo : null,
             icon: const Icon(Icons.redo_rounded),
           ),
@@ -101,7 +127,7 @@ class _SessionReviewPageState extends ConsumerState<SessionReviewPage> {
           ? null
           : _SessionBottomActions(
               canAddPage: session.canAddPage,
-              onAddPage: widget.onAddPage,
+              onAddPage: canInsert ? widget.onAddPage : widget.onUpgrade,
               onContinue: () => widget.onContinue(session),
             ),
       body: CallbackShortcuts(
@@ -110,8 +136,9 @@ class _SessionReviewPageState extends ConsumerState<SessionReviewPage> {
               controller.moveSelection(-1),
           const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
               controller.moveSelection(1),
-          const SingleActivator(LogicalKeyboardKey.delete):
-              controller.removeCurrentPage,
+          const SingleActivator(LogicalKeyboardKey.delete): () => canDelete
+              ? unawaited(controller.removeCurrentPage())
+              : widget.onUpgrade(),
         },
         child: Focus(
           autofocus: true,
@@ -119,12 +146,17 @@ class _SessionReviewPageState extends ConsumerState<SessionReviewPage> {
               ? _ClearedSessionView(
                   canUndo: state.canUndo,
                   onUndo: controller.undo,
-                  onAddPage: widget.onAddPage,
+                  onAddPage: canInsert ? widget.onAddPage : widget.onUpgrade,
                 )
               : _ActiveSessionView(
                   state: state,
                   session: session,
                   thumbnailController: _thumbnailController,
+                  canInsert: canInsert,
+                  canDelete: canDelete,
+                  canReplace: canReplace,
+                  onUpgrade: widget.onUpgrade,
+                  onReplacePage: widget.onReplacePage,
                 ),
         ),
       ),
@@ -174,11 +206,21 @@ class _ActiveSessionView extends ConsumerWidget {
     required this.state,
     required this.session,
     required this.thumbnailController,
+    required this.canInsert,
+    required this.canDelete,
+    required this.canReplace,
+    required this.onUpgrade,
+    required this.onReplacePage,
   });
 
   final DocumentSessionState state;
   final ScanSession session;
   final ScrollController thumbnailController;
+  final bool canInsert;
+  final bool canDelete;
+  final bool canReplace;
+  final VoidCallback onUpgrade;
+  final VoidCallback onReplacePage;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -213,7 +255,10 @@ class _ActiveSessionView extends ConsumerWidget {
                 child: Semantics(
                   liveRegion: true,
                   child: Text(
-                    'Page $pageNumber of ${session.pages.length}',
+                    context.patramText(
+                      english: 'Page $pageNumber of ${session.pages.length}',
+                      hindi: 'पृष्ठ $pageNumber, कुल ${session.pages.length}',
+                    ),
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ),
@@ -245,8 +290,12 @@ class _ActiveSessionView extends ConsumerWidget {
                   image: currentPage.currentPreviewImage,
                   variant: SessionImageVariant.preview,
                   quarterTurns: currentPage.rotationMetadata.quarterTurns,
-                  semanticLabel:
-                      'Large preview of page $pageNumber of ${session.pages.length}',
+                  semanticLabel: context.patramText(
+                    english:
+                        'Large preview of page $pageNumber of ${session.pages.length}',
+                    hindi:
+                        'पृष्ठ $pageNumber का बड़ा पूर्वावलोकन, कुल ${session.pages.length}',
+                  ),
                 ),
               ),
             ),
@@ -272,8 +321,13 @@ class _ActiveSessionView extends ConsumerWidget {
           onRotateLeft: controller.rotateCurrentPageLeft,
           onRotateRight: controller.rotateCurrentPageRight,
           onEnhance: () => _showEnhancementSheet(context),
-          onDelete: controller.removeCurrentPage,
-          onDuplicate: controller.duplicateCurrentPage,
+          onDelete: canDelete
+              ? () => unawaited(controller.removeCurrentPage())
+              : onUpgrade,
+          onDuplicate: canInsert
+              ? () => unawaited(controller.duplicateCurrentPage())
+              : onUpgrade,
+          onReplace: canReplace ? onReplacePage : onUpgrade,
           onSetCover: controller.setCurrentPageAsCover,
           onRestoreOriginal: controller.restoreCurrentPageOriginal,
           onClearSession: controller.clearSession,
@@ -325,14 +379,23 @@ class _SessionBottomActions extends StatelessWidget {
             runSpacing: AppSpacing.sm,
             children: [
               SecondaryButton(
-                label: 'Add Page',
+                label: context.patramText(
+                  english: 'Add Page',
+                  hindi: 'पृष्ठ जोड़ें',
+                ),
                 icon: Icons.add_rounded,
                 expand: false,
                 onPressed: canAddPage ? onAddPage : null,
               ),
               PrimaryButton(
-                label: 'Continue',
-                semanticLabel: 'Continue with reviewed pages',
+                label: context.patramText(
+                  english: 'Continue',
+                  hindi: 'जारी रखें',
+                ),
+                semanticLabel: context.patramText(
+                  english: 'Continue with reviewed pages',
+                  hindi: 'समीक्षित पृष्ठों के साथ जारी रखें',
+                ),
                 icon: Icons.arrow_forward_rounded,
                 expand: false,
                 onPressed: onContinue,
@@ -362,16 +425,28 @@ class _ClearedSessionView extends StatelessWidget {
       padding: const EdgeInsets.all(AppSpacing.lg),
       child: EmptyState(
         icon: Icons.collections_bookmark_outlined,
-        title: 'No pages in this session',
-        message: 'Restore the previous session or add a page when ready.',
+        title: context.patramText(
+          english: 'No pages in this session',
+          hindi: 'इस सत्र में कोई पृष्ठ नहीं है',
+        ),
+        message: context.patramText(
+          english: 'Restore the previous session or add a page when ready.',
+          hindi: 'पिछला सत्र वापस लाएँ या तैयार होने पर पृष्ठ जोड़ें।',
+        ),
         action: canUndo
             ? SecondaryButton(
-                label: 'Undo clear',
+                label: context.patramText(
+                  english: 'Undo clear',
+                  hindi: 'हटाना वापस लें',
+                ),
                 icon: Icons.undo_rounded,
                 onPressed: onUndo,
               )
             : PrimaryButton(
-                label: 'Add Page',
+                label: context.patramText(
+                  english: 'Add Page',
+                  hindi: 'पृष्ठ जोड़ें',
+                ),
                 icon: Icons.add_rounded,
                 onPressed: onAddPage,
               ),
@@ -387,7 +462,7 @@ class _CoverLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Semantics(
-      label: 'Cover page',
+      label: context.patramText(english: 'Cover page', hindi: 'मुखपृष्ठ'),
       child: ExcludeSemantics(
         child: DecoratedBox(
           decoration: BoxDecoration(
@@ -409,7 +484,7 @@ class _CoverLabel extends StatelessWidget {
                 ),
                 const SizedBox(width: AppSpacing.xxs),
                 Text(
-                  'Cover',
+                  context.patramText(english: 'Cover', hindi: 'मुखपृष्ठ'),
                   style: Theme.of(context).textTheme.labelLarge?.copyWith(
                     color: colors.onTertiaryContainer,
                   ),
@@ -432,11 +507,22 @@ class _SessionFailureNotice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final message = switch (failure.kind) {
-      DocumentSessionFailureKind.pageLimitReached =>
-        'This session already contains the maximum 25 pages.',
-      DocumentSessionFailureKind.imageUnavailable =>
-        'This page preview is temporarily unavailable.',
-      _ => 'Patram could not apply that page change.',
+      DocumentSessionFailureKind.pageLimitReached => context.patramText(
+        english: 'This session already contains the maximum 25 pages.',
+        hindi: 'इस सत्र में अधिकतम 25 पृष्ठ पहले से हैं।',
+      ),
+      DocumentSessionFailureKind.premiumRequired => context.patramText(
+        english: 'This page-editing action requires Patram Premium.',
+        hindi: 'इस पृष्ठ संपादन के लिए पत्रम् प्रीमियम आवश्यक है।',
+      ),
+      DocumentSessionFailureKind.imageUnavailable => context.patramText(
+        english: 'This page preview is temporarily unavailable.',
+        hindi: 'इस पृष्ठ का पूर्वावलोकन अभी उपलब्ध नहीं है।',
+      ),
+      _ => context.patramText(
+        english: 'Patram could not apply that page change.',
+        hindi: 'Patram यह पृष्ठ बदलाव लागू नहीं कर सका।',
+      ),
     };
     return Semantics(
       liveRegion: true,
@@ -453,7 +539,10 @@ class _SessionFailureNotice extends StatelessWidget {
             children: [
               Expanded(child: Text(message)),
               IconButton(
-                tooltip: 'Dismiss message',
+                tooltip: context.patramText(
+                  english: 'Dismiss message',
+                  hindi: 'संदेश हटाएँ',
+                ),
                 onPressed: onDismiss,
                 icon: const Icon(Icons.close_rounded),
               ),

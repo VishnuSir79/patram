@@ -1,24 +1,38 @@
+import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:patram/core/security/secure_storage.dart';
+import 'package:patram/features/document_session/data/repositories/encrypted_scan_session_recovery_repository.dart';
 import 'package:patram/features/document_session/data/repositories/memory_scan_session_repository.dart';
 import 'package:patram/features/document_session/data/repositories/platform_session_image_repository.dart';
 import 'package:patram/features/document_session/domain/entities/document_session_failure.dart';
 import 'package:patram/features/document_session/domain/entities/scan_session.dart';
 import 'package:patram/features/document_session/domain/entities/session_image.dart';
 import 'package:patram/features/document_session/domain/entities/session_page.dart';
+import 'package:patram/features/document_session/domain/repositories/scan_session_recovery_repository.dart';
 import 'package:patram/features/document_session/domain/repositories/scan_session_repository.dart';
 import 'package:patram/features/document_session/domain/repositories/session_image_repository.dart';
 import 'package:patram/features/document_session/domain/usecases/clear_scan_session.dart';
 import 'package:patram/features/document_session/domain/usecases/create_scan_session.dart';
 import 'package:patram/features/document_session/domain/usecases/manage_session_pages.dart';
 import 'package:patram/features/document_session/presentation/providers/document_session_state.dart';
+import 'package:patram/features/premium/domain/entities/premium_entitlement.dart';
+import 'package:patram/features/premium/domain/repositories/premium_access_repository.dart';
+import 'package:patram/features/premium/presentation/providers/premium_provider.dart';
 
 /// Active-session repository binding, replaceable in tests and future storage.
 final scanSessionRepositoryProvider = Provider<ScanSessionRepository>((ref) {
   return MemoryScanSessionRepository();
 });
+
+final scanSessionRecoveryRepositoryProvider =
+    Provider<ScanSessionRecoveryRepository>((ref) {
+      return EncryptedScanSessionRecoveryRepository(
+        ref.watch(secureStorageProvider),
+      );
+    });
 
 /// Bounded native image-rendering binding, replaceable in widget tests.
 final sessionImageRepositoryProvider = Provider<SessionImageRepository>((ref) {
@@ -82,6 +96,8 @@ final class DocumentSessionController extends Notifier<DocumentSessionState> {
   static const _historyLimit = 50;
 
   late final ScanSessionRepository _repository;
+  late final ScanSessionRecoveryRepository _recoveryRepository;
+  late final PremiumAccessRepository _premiumAccess;
   late final String Function() _createId;
   late final CreateScanSession _createSession;
   late final ClearScanSession _clearSession;
@@ -103,6 +119,8 @@ final class DocumentSessionController extends Notifier<DocumentSessionState> {
   @override
   DocumentSessionState build() {
     _repository = ref.watch(scanSessionRepositoryProvider);
+    _recoveryRepository = ref.watch(scanSessionRecoveryRepositoryProvider);
+    _premiumAccess = ref.watch(premiumAccessRepositoryProvider);
     _createId = ref.watch(documentSessionIdFactoryProvider);
     _createSession = CreateScanSession(
       _createId,
@@ -121,6 +139,9 @@ final class DocumentSessionController extends Notifier<DocumentSessionState> {
     _restoreOriginal = const RestoreSessionPageOriginal();
     _applyEnhancements = const ApplySessionPageEnhancements();
     final active = _repository.readActive();
+    if (active == null) {
+      unawaited(Future<void>.microtask(_recover));
+    }
     return DocumentSessionState(
       session: active,
       canUndo: false,
@@ -131,45 +152,111 @@ final class DocumentSessionController extends Notifier<DocumentSessionState> {
   }
 
   /// Starts a new document session and resets unrelated history.
-  void startSession(
+  Future<void> startSession(
     List<NewSessionPage> pages, {
     ScanMode scanMode = ScanMode.document,
-  }) {
+    int pageLimit = ScanSession.maximumPages,
+  }) async {
     try {
-      final session = _createSession(pages: pages, scanMode: scanMode);
+      final entitlement = await _premiumAccess.read();
+      final authorizedLimit = entitlement.allows(PremiumFeature.unlimitedPages)
+          ? ScanSession.unlimitedPages
+          : ScanSession.maximumPages;
+      if (pageLimit > authorizedLimit) {
+        throw const DocumentSessionFailure(
+          kind: DocumentSessionFailureKind.premiumRequired,
+          code: 'premium_unlimited_pages_required',
+        );
+      }
+      final created = _createSession(
+        pages: pages,
+        scanMode: scanMode,
+        pageLimit: pageLimit,
+      );
       _undoHistory.clear();
       _redoHistory.clear();
-      _repository.saveActive(session);
+      _repository.saveActive(created);
       state = DocumentSessionState(
-        session: session,
+        session: created,
         canUndo: false,
         canRedo: false,
         failure: null,
         revision: state.revision + 1,
       );
+      final session = await _recoveryRepository.secureImages(created);
+      _repository.saveActive(session);
+      await _recoveryRepository.save(session);
+      state = state.copyWith(
+        session: session,
+        clearFailure: true,
+        revision: state.revision + 1,
+      );
     } on DocumentSessionFailure catch (failure) {
       _setFailure(failure);
+    } on Object {
+      _setFailure(
+        const DocumentSessionFailure(
+          kind: DocumentSessionFailureKind.imageUnavailable,
+          code: 'document_session_secure_storage_failed',
+        ),
+      );
     }
   }
 
   /// Appends scanner-approved pages in capture order as one undoable action.
-  void appendPages(List<NewSessionPage> inputs) {
-    _mutate((session) {
-      if (inputs.length > session.remainingCapacity) {
+  Future<void> appendPages(List<NewSessionPage> inputs) async {
+    final current = state.session;
+    if (current == null) {
+      _setFailure(
+        const DocumentSessionFailure(
+          kind: DocumentSessionFailureKind.missingSession,
+          code: 'document_session_not_found',
+        ),
+      );
+      return;
+    }
+    try {
+      await _requirePremium(
+        PremiumFeature.insertPages,
+        code: 'premium_insert_pages_required',
+      );
+      var updated = current;
+      if (inputs.length > current.remainingCapacity) {
         throw const DocumentSessionFailure(
           kind: DocumentSessionFailureKind.pageLimitReached,
           code: 'document_session_page_limit_reached',
         );
       }
-      var updated = session;
       for (final input in inputs) {
         updated = _addPage(
           updated,
           SessionPage.fromInput(pageId: _createId(), input: input),
         );
       }
-      return updated;
-    });
+      _recordUndo(current);
+      _redoHistory.clear();
+      _repository.saveActive(updated);
+      state = state.copyWith(
+        session: updated,
+        canUndo: true,
+        canRedo: false,
+        clearFailure: true,
+        revision: state.revision + 1,
+      );
+      updated = await _recoveryRepository.secureImages(updated);
+      _repository.saveActive(updated);
+      await _recoveryRepository.save(updated);
+      state = state.copyWith(session: updated, revision: state.revision + 1);
+    } on DocumentSessionFailure catch (failure) {
+      _setFailure(failure);
+    } on Object {
+      _setFailure(
+        const DocumentSessionFailure(
+          kind: DocumentSessionFailureKind.imageUnavailable,
+          code: 'document_session_secure_storage_failed',
+        ),
+      );
+    }
   }
 
   /// Selects a page without adding navigation to undo history.
@@ -191,12 +278,24 @@ final class DocumentSessionController extends Notifier<DocumentSessionState> {
   }
 
   /// Adds a duplicate immediately after the selected page.
-  void duplicateCurrentPage() {
+  Future<void> duplicateCurrentPage() async {
+    if (!await _authorizePremium(
+      PremiumFeature.insertPages,
+      code: 'premium_insert_pages_required',
+    )) {
+      return;
+    }
     _mutate((session) => _duplicatePage(session, _selectedId(session)));
   }
 
   /// Removes the selected page while preserving reversible history.
-  void removeCurrentPage() {
+  Future<void> removeCurrentPage() async {
+    if (!await _authorizePremium(
+      PremiumFeature.deletePages,
+      code: 'premium_delete_pages_required',
+    )) {
+      return;
+    }
     _mutate((session) => _removePage(session, _selectedId(session)));
   }
 
@@ -211,7 +310,13 @@ final class DocumentSessionController extends Notifier<DocumentSessionState> {
   }
 
   /// Replaces the selected page while retaining order and identity.
-  void replaceCurrentPage(NewSessionPage replacement) {
+  Future<void> replaceCurrentPage(NewSessionPage replacement) async {
+    if (!await _authorizePremium(
+      PremiumFeature.replacePages,
+      code: 'premium_replace_pages_required',
+    )) {
+      return;
+    }
     _mutate(
       (session) => _replacePage(session, _selectedId(session), replacement),
     );
@@ -233,8 +338,34 @@ final class DocumentSessionController extends Notifier<DocumentSessionState> {
   }
 
   /// Atomically approves enhancement outputs as one undoable session action.
-  void applyEnhancements(Map<String, SessionEnhancementMetadata> enhancements) {
-    _mutate((session) => _applyEnhancements(session, enhancements));
+  Future<void> applyEnhancements(
+    Map<String, SessionEnhancementMetadata> enhancements,
+  ) async {
+    _mutate(
+      (session) => _applyEnhancements(session, enhancements),
+      persist: false,
+    );
+    final updated = state.session;
+    if (updated == null) {
+      return;
+    }
+    try {
+      final secured = await _recoveryRepository.secureImages(updated);
+      _repository.saveActive(secured);
+      await _recoveryRepository.save(secured);
+      state = state.copyWith(
+        session: secured,
+        clearFailure: true,
+        revision: state.revision + 1,
+      );
+    } on Object {
+      _setFailure(
+        const DocumentSessionFailure(
+          kind: DocumentSessionFailureKind.imageUnavailable,
+          code: 'document_session_secure_storage_failed',
+        ),
+      );
+    }
   }
 
   /// Clears the active page collection as an undoable action.
@@ -246,6 +377,7 @@ final class DocumentSessionController extends Notifier<DocumentSessionState> {
     _recordUndo(current);
     _redoHistory.clear();
     _clearSession();
+    unawaited(_recoveryRepository.clear());
     state = state.copyWith(
       clearSession: true,
       canUndo: true,
@@ -285,6 +417,7 @@ final class DocumentSessionController extends Notifier<DocumentSessionState> {
   void _mutate(
     ScanSession Function(ScanSession session) operation, {
     bool recordHistory = true,
+    bool persist = true,
   }) {
     final current = state.session;
     if (current == null) {
@@ -306,6 +439,9 @@ final class DocumentSessionController extends Notifier<DocumentSessionState> {
         _redoHistory.clear();
       }
       _repository.saveActive(updated);
+      if (persist) {
+        _persistLater(updated);
+      }
       state = state.copyWith(
         session: updated,
         canUndo: _undoHistory.isNotEmpty,
@@ -328,8 +464,10 @@ final class DocumentSessionController extends Notifier<DocumentSessionState> {
   void _restoreSnapshot(ScanSession? snapshot) {
     if (snapshot == null) {
       _repository.clearActive();
+      unawaited(_recoveryRepository.clear());
     } else {
       _repository.saveActive(snapshot);
+      _persistLater(snapshot);
     }
     state = state.copyWith(
       session: snapshot,
@@ -345,6 +483,32 @@ final class DocumentSessionController extends Notifier<DocumentSessionState> {
     state = state.copyWith(failure: failure, revision: state.revision + 1);
   }
 
+  Future<void> _requirePremium(
+    PremiumFeature feature, {
+    required String code,
+  }) async {
+    final entitlement = await _premiumAccess.read();
+    if (!entitlement.allows(feature)) {
+      throw DocumentSessionFailure(
+        kind: DocumentSessionFailureKind.premiumRequired,
+        code: code,
+      );
+    }
+  }
+
+  Future<bool> _authorizePremium(
+    PremiumFeature feature, {
+    required String code,
+  }) async {
+    try {
+      await _requirePremium(feature, code: code);
+      return true;
+    } on DocumentSessionFailure catch (failure) {
+      _setFailure(failure);
+      return false;
+    }
+  }
+
   String _selectedId(ScanSession session) {
     final selectedId = session.currentPageId;
     if (selectedId == null) {
@@ -354,6 +518,38 @@ final class DocumentSessionController extends Notifier<DocumentSessionState> {
       );
     }
     return selectedId;
+  }
+
+  Future<void> _recover() async {
+    try {
+      final recovered = await _recoveryRepository.read();
+      if (recovered == null || state.session != null || !ref.mounted) {
+        return;
+      }
+      _repository.saveActive(recovered);
+      state = state.copyWith(
+        session: recovered,
+        clearFailure: true,
+        revision: state.revision + 1,
+      );
+    } on Object {
+      if (ref.mounted) {
+        _setFailure(
+          const DocumentSessionFailure(
+            kind: DocumentSessionFailureKind.missingSession,
+            code: 'document_session_recovery_failed',
+          ),
+        );
+      }
+    }
+  }
+
+  void _persistLater(ScanSession session) {
+    unawaited(
+      _recoveryRepository.save(session).onError((_, _) {
+        return;
+      }),
+    );
   }
 }
 

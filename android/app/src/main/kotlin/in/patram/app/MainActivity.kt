@@ -1,21 +1,46 @@
 package `in`.patram.app
 
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import io.flutter.embedding.android.FlutterActivity
+import android.view.WindowManager
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     private val visionExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var ocrProcessor: OcrProcessor? = null
+    private var secureStorageProcessor: SecureStorageProcessor? = null
+    private var backupDocumentProcessor: BackupDocumentProcessor? = null
+    private var imageExportProcessor: ImageExportProcessor? = null
+    private var pdfMergeProcessor: PdfMergeProcessor? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        backupDocumentProcessor = BackupDocumentProcessor(
+            this,
+            visionExecutor,
+            mainHandler,
+        )
+        imageExportProcessor = ImageExportProcessor(this, visionExecutor)
+        PDFBoxResourceLoader.init(applicationContext)
+        pdfMergeProcessor = PdfMergeProcessor(this, visionExecutor)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val processor = DocumentVisionProcessor()
         val enhancementProcessor = ImageEnhancementProcessor(filesDir)
+        val pageOcrProcessor = OcrProcessor()
+        val storageProcessor = SecureStorageProcessor(this)
+        ocrProcessor = pageOcrProcessor
+        secureStorageProcessor = storageProcessor
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             DOCUMENT_VISION_CHANNEL,
@@ -88,9 +113,226 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            IMAGE_EXPORT_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            val exports = imageExportProcessor
+            if (exports == null) {
+                result.error(
+                    "image_export_unavailable",
+                    "The Android image export service is unavailable.",
+                    null,
+                )
+                return@setMethodCallHandler
+            }
+            try {
+                when (call.method) {
+                    "shareImages" -> exports.shareImages(
+                        title = requireNotNull(call.argument<String>("title")),
+                        pages = requireNotNull(
+                            call.argument<List<Map<String, Any>>>("pages"),
+                        ),
+                        result = result,
+                    )
+                    else -> result.notImplemented()
+                }
+            } catch (_: Exception) {
+                result.error(
+                    "image_export_invalid_arguments",
+                    "The image export request was invalid.",
+                    null,
+                )
+            }
+        }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            PDF_MERGE_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            val pdfMerge = pdfMergeProcessor
+            if (pdfMerge == null) {
+                result.error(
+                    "pdf_merge_unavailable",
+                    "The Android PDF merge service is unavailable.",
+                    null,
+                )
+                return@setMethodCallHandler
+            }
+            try {
+                when (call.method) {
+                    "selectPdfs" -> pdfMerge.selectPdfs(result)
+                    "mergePdfs" -> pdfMerge.merge(
+                        paths = requireNotNull(call.argument<List<String>>("paths")),
+                        result = result,
+                    )
+                    "sharePdf" -> pdfMerge.share(
+                        path = requireNotNull(call.argument<String>("path")),
+                        result = result,
+                    )
+                    "clearTemporaryFiles" -> {
+                        pdfMerge.clearTemporaryFiles()
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (_: Exception) {
+                result.error(
+                    "pdf_merge_invalid_arguments",
+                    "The PDF merge request was invalid.",
+                    null,
+                )
+            }
+        }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            OCR_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            try {
+                when (call.method) {
+                    "recognizePage" -> pageOcrProcessor.recognizePage(
+                        requestId = requireNotNull(call.argument<String>("requestId")),
+                        path = requireNotNull(call.argument<String>("path")),
+                        rotationDegrees = requireNotNull(
+                            call.argument<Int>("rotationDegrees"),
+                        ),
+                        onSuccess = { output ->
+                            mainHandler.post { result.success(output) }
+                        },
+                        onFailure = { code ->
+                            mainHandler.post {
+                                result.error(
+                                    code,
+                                    "On-device text recognition could not complete.",
+                                    null,
+                                )
+                            }
+                        },
+                    )
+                    "cancelOcr" -> {
+                        val cancelled = pageOcrProcessor.cancel(
+                            requireNotNull(call.argument<String>("requestId")),
+                        )
+                        result.success(cancelled)
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (_: Exception) {
+                result.error(
+                    "ocr_invalid_arguments",
+                    "The text recognition request was invalid.",
+                    null,
+                )
+            }
+        }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            SECURE_STORAGE_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            visionExecutor.execute {
+                try {
+                    val response: Any? = when (call.method) {
+                        "protectFile" -> storageProcessor.protectFile(
+                            sourcePath = requireNotNull(call.argument<String>("sourcePath")),
+                            assetId = requireNotNull(call.argument<String>("assetId")),
+                            deleteSource = call.argument<Boolean>("deleteSource") ?: true,
+                        )
+                        "materializeFile" -> storageProcessor.materializeFile(
+                            requireNotNull(call.argument<String>("assetId")),
+                        )
+                        "writeRecord" -> {
+                            storageProcessor.writeRecord(
+                                recordId = requireNotNull(call.argument<String>("recordId")),
+                                value = requireNotNull(call.argument<String>("value")),
+                            )
+                            true
+                        }
+                        "readRecord" -> storageProcessor.readRecord(
+                            requireNotNull(call.argument<String>("recordId")),
+                        )
+                        "deleteAsset" -> {
+                            storageProcessor.deleteAsset(
+                                requireNotNull(call.argument<String>("assetId")),
+                            )
+                            true
+                        }
+                        "deleteRecord" -> {
+                            storageProcessor.deleteRecord(
+                                requireNotNull(call.argument<String>("recordId")),
+                            )
+                            true
+                        }
+                        "clearDecryptedFiles" -> {
+                            storageProcessor.clearDecryptedFiles()
+                            true
+                        }
+                        "eraseAll" -> {
+                            storageProcessor.eraseAll()
+                            true
+                        }
+                        else -> null
+                    }
+                    mainHandler.post {
+                        if (response == null && call.method != "readRecord") {
+                            result.notImplemented()
+                        } else {
+                            result.success(response)
+                        }
+                    }
+                } catch (_: Exception) {
+                    mainHandler.post {
+                        result.error(
+                            "secure_storage_failed",
+                            "Encrypted local storage could not complete.",
+                            null,
+                        )
+                    }
+                }
+            }
+        }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            BACKUP_DOCUMENT_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            val backupDocuments = backupDocumentProcessor
+            if (backupDocuments == null) {
+                result.error(
+                    "backup_documents_unavailable",
+                    "The Android document service is unavailable.",
+                    null,
+                )
+                return@setMethodCallHandler
+            }
+            try {
+                when (call.method) {
+                    "saveArchive" -> backupDocuments.saveArchive(
+                        sourcePath = requireNotNull(call.argument<String>("sourcePath")),
+                        suggestedName = requireNotNull(call.argument<String>("suggestedName")),
+                        result = result,
+                    )
+                    "selectArchive" -> backupDocuments.selectArchive(result)
+                    else -> result.notImplemented()
+                }
+            } catch (_: Exception) {
+                result.error(
+                    "backup_documents_invalid_arguments",
+                    "The backup document request was invalid.",
+                    null,
+                )
+            }
+        }
     }
 
     override fun onDestroy() {
+        ocrProcessor?.close()
+        ocrProcessor = null
+        secureStorageProcessor?.clearDecryptedFiles()
+        secureStorageProcessor = null
+        backupDocumentProcessor?.close()
+        backupDocumentProcessor = null
+        imageExportProcessor?.close()
+        imageExportProcessor = null
+        pdfMergeProcessor?.close()
+        pdfMergeProcessor = null
         visionExecutor.shutdownNow()
         super.onDestroy()
     }
@@ -118,5 +360,10 @@ class MainActivity : FlutterActivity() {
 
     private companion object {
         const val DOCUMENT_VISION_CHANNEL = "in.patram.app/document_vision"
+        const val OCR_CHANNEL = "in.patram.app/ocr"
+        const val SECURE_STORAGE_CHANNEL = "in.patram.app/secure_storage"
+        const val BACKUP_DOCUMENT_CHANNEL = "in.patram.app/backup_documents"
+        const val IMAGE_EXPORT_CHANNEL = "in.patram.app/image_export"
+        const val PDF_MERGE_CHANNEL = "in.patram.app/pdf_merge"
     }
 }

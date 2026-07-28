@@ -11,6 +11,10 @@ import 'package:patram/features/document_session/domain/entities/session_page.da
 import 'package:patram/features/document_session/domain/repositories/session_image_repository.dart';
 import 'package:patram/features/document_session/presentation/pages/session_review_page.dart';
 import 'package:patram/features/document_session/presentation/providers/document_session_provider.dart';
+import 'package:patram/features/premium/domain/entities/premium_entitlement.dart';
+import 'package:patram/features/premium/presentation/providers/premium_provider.dart';
+
+import '../premium/premium_test_doubles.dart';
 
 void main() {
   testWidgets('reviews, selects, rotates, undoes, and continues pages', (
@@ -29,13 +33,18 @@ void main() {
         documentSessionClockProvider.overrideWithValue(
           () => DateTime.utc(2026, 7, 18),
         ),
+        premiumAccessRepositoryProvider.overrideWithValue(
+          StaticPremiumAccessRepository(premium: false),
+        ),
+        premiumEntitlementProvider.overrideWithValue(
+          const PremiumEntitlement.free(),
+        ),
       ],
     );
     addTearDown(container.dispose);
-    container.read(documentSessionControllerProvider.notifier).startSession([
-      _pageInput(1),
-      _pageInput(2),
-    ]);
+    await container
+        .read(documentSessionControllerProvider.notifier)
+        .startSession([_pageInput(1), _pageInput(2)]);
     ScanSession? continuedSession;
 
     await tester.pumpWidget(
@@ -45,6 +54,8 @@ void main() {
           home: SessionReviewPage(
             onAddPage: () {},
             onContinue: (session) => continuedSession = session,
+            onReplacePage: () {},
+            onUpgrade: () {},
           ),
         ),
       ),
@@ -104,12 +115,18 @@ void main() {
           const _FakeSessionImageRepository(),
         ),
         documentSessionIdFactoryProvider.overrideWithValue(_Ids().next),
+        premiumAccessRepositoryProvider.overrideWithValue(
+          StaticPremiumAccessRepository(premium: false),
+        ),
+        premiumEntitlementProvider.overrideWithValue(
+          const PremiumEntitlement.free(),
+        ),
       ],
     );
     addTearDown(container.dispose);
-    container.read(documentSessionControllerProvider.notifier).startSession([
-      _pageInput(1),
-    ]);
+    await container
+        .read(documentSessionControllerProvider.notifier)
+        .startSession([_pageInput(1)]);
 
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -117,7 +134,12 @@ void main() {
         child: MaterialApp(
           home: MediaQuery(
             data: const MediaQueryData(textScaler: TextScaler.linear(2)),
-            child: SessionReviewPage(onAddPage: () {}, onContinue: (_) {}),
+            child: SessionReviewPage(
+              onAddPage: () {},
+              onContinue: (_) {},
+              onReplacePage: () {},
+              onUpgrade: () {},
+            ),
           ),
         ),
       ),
@@ -135,10 +157,16 @@ void main() {
       overrides: [
         sessionImageRepositoryProvider.overrideWithValue(imageRepository),
         documentSessionIdFactoryProvider.overrideWithValue(_Ids().next),
+        premiumAccessRepositoryProvider.overrideWithValue(
+          StaticPremiumAccessRepository(premium: false),
+        ),
+        premiumEntitlementProvider.overrideWithValue(
+          const PremiumEntitlement.free(),
+        ),
       ],
     );
     addTearDown(container.dispose);
-    container
+    await container
         .read(documentSessionControllerProvider.notifier)
         .startSession(List.generate(ScanSession.maximumPages, _pageInput));
 
@@ -146,7 +174,12 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
-          home: SessionReviewPage(onAddPage: () {}, onContinue: (_) {}),
+          home: SessionReviewPage(
+            onAddPage: () {},
+            onContinue: (_) {},
+            onReplacePage: () {},
+            onUpgrade: () {},
+          ),
         ),
       ),
     );

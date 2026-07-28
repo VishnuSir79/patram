@@ -13,6 +13,7 @@ import 'package:patram/features/scanner/domain/entities/scanner_failure.dart';
 import 'package:patram/features/scanner/domain/entities/scanner_session.dart';
 import 'package:patram/features/scanner/domain/repositories/document_crop_repository.dart';
 import 'package:patram/features/scanner/domain/repositories/document_detection_repository.dart';
+import 'package:patram/features/scanner/domain/repositories/scanner_recovery_repository.dart';
 import 'package:patram/features/scanner/domain/repositories/scanner_repository.dart';
 import 'package:patram/features/scanner/presentation/providers/scanner_provider.dart';
 import 'package:patram/features/scanner/presentation/providers/scanner_state.dart';
@@ -159,20 +160,55 @@ void main() {
       expect(harness.state.failure?.kind, ScannerFailureKind.permissionDenied);
     },
   );
+
+  test(
+    'restores an interrupted scan batch after camera initialization',
+    () async {
+      final recoveredPage = PreparedPage(
+        uri: Uri.parse('file:///recovered-crop.jpg'),
+        source: CapturedPageSource.camera,
+        createdAt: DateTime.utc(2026, 7, 25),
+        imageSize: const DocumentImageSize(width: 2100, height: 2970),
+        originalUri: Uri.parse('file:///recovered-original.jpg'),
+        originalImageSize: const DocumentImageSize(width: 2400, height: 3200),
+        cropCorners: _detectedCorners,
+      );
+      final harness = _ScannerHarness(
+        _FakeScannerRepository(),
+        _FakeDetectionRepository(),
+        _FakeCropRepository(),
+        recovery: _FakeRecoveryRepository(
+          ScannerRecoverySnapshot(
+            batch: ScanBatch(pages: [recoveredPage]),
+            cropDraft: null,
+          ),
+        ),
+      );
+      addTearDown(harness.dispose);
+
+      await harness.waitUntil(() => harness.state.batch.pages.isNotEmpty);
+
+      expect(harness.state.status, ScannerStatus.ready);
+      expect(harness.state.batch.pages.single.uri, recoveredPage.uri);
+    },
+  );
 }
 
 class _ScannerHarness {
   _ScannerHarness(
     ScannerRepository scanner,
     DocumentDetectionRepository detection,
-    DocumentCropRepository crop,
-  ) : container = ProviderContainer(
-        overrides: [
-          scannerRepositoryProvider.overrideWithValue(scanner),
-          documentDetectionRepositoryProvider.overrideWithValue(detection),
-          documentCropRepositoryProvider.overrideWithValue(crop),
-        ],
-      ) {
+    DocumentCropRepository crop, {
+    ScannerRecoveryRepository? recovery,
+  }) : container = ProviderContainer(
+         overrides: [
+           scannerRepositoryProvider.overrideWithValue(scanner),
+           documentDetectionRepositoryProvider.overrideWithValue(detection),
+           documentCropRepositoryProvider.overrideWithValue(crop),
+           if (recovery != null)
+             scannerRecoveryRepositoryProvider.overrideWithValue(recovery),
+         ],
+       ) {
     subscription = container.listen<ScannerState>(
       scannerControllerProvider,
       (_, _) {},
@@ -206,6 +242,33 @@ class _ScannerHarness {
   void dispose() {
     subscription.close();
     container.dispose();
+  }
+}
+
+final class _FakeRecoveryRepository implements ScannerRecoveryRepository {
+  const _FakeRecoveryRepository(this.snapshot);
+
+  final ScannerRecoverySnapshot? snapshot;
+
+  @override
+  Future<void> clear() async {}
+
+  @override
+  Future<ScannerRecoverySnapshot?> read({required int maximumPages}) async {
+    return snapshot;
+  }
+
+  @override
+  Future<void> save(ScannerRecoverySnapshot snapshot) async {}
+
+  @override
+  Future<CropReviewDraft> secureCropDraft(CropReviewDraft draft) async {
+    return draft;
+  }
+
+  @override
+  Future<PreparedPage> securePreparedPage(PreparedPage page) async {
+    return page;
   }
 }
 

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:patram/app/theme/radius.dart';
 import 'package:patram/app/theme/spacing.dart';
+import 'package:patram/core/localization/patram_localizations.dart';
 
 /// Compact camera control with camera-optimized contrast and semantics.
 class ScannerControlButton extends StatelessWidget {
@@ -75,19 +76,25 @@ class ScannerCaptureButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final effectiveOnPressed = isBusy ? null : onPressed;
+    final captureLabel = context.patramText(
+      english: 'Capture page',
+      hindi: 'पृष्ठ कैप्चर करें',
+    );
 
     return Semantics(
       button: true,
       enabled: effectiveOnPressed != null,
-      label: 'Capture page',
+      label: captureLabel,
       liveRegion: isBusy,
       onTap: effectiveOnPressed,
-      value: isBusy ? 'Capturing' : null,
+      value: isBusy
+          ? context.patramText(english: 'Capturing', hindi: 'कैप्चर हो रहा है')
+          : null,
       child: ExcludeSemantics(
         child: SizedBox.square(
           dimension: AppSpacing.hero + AppSpacing.xs,
           child: IconButton(
-            tooltip: 'Capture page',
+            tooltip: captureLabel,
             onPressed: effectiveOnPressed,
             padding: const EdgeInsets.all(AppSpacing.xxs),
             icon: Container(
@@ -162,7 +169,7 @@ class ScannerNotice extends StatelessWidget {
                 ),
               ),
               IconButton(
-                tooltip: 'Dismiss',
+                tooltip: context.patramText(english: 'Dismiss', hindi: 'हटाएँ'),
                 onPressed: onDismiss,
                 color: colors.onErrorContainer,
                 icon: const Icon(Icons.close_rounded),

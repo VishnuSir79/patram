@@ -11,8 +11,11 @@ enum ScanMode {
 
 /// Immutable ordered collection of pages awaiting a downstream pipeline.
 final class ScanSession {
-  /// Maximum number of pages supported by the frozen MVP requirements.
+  /// Maximum number of pages available to Free documents.
   static const maximumPages = 25;
+
+  /// Practical integer sentinel representing no commercial page limit.
+  static const unlimitedPages = 0x7fffffff;
 
   /// Creates a validated scan session.
   ScanSession({
@@ -22,7 +25,9 @@ final class ScanSession {
     required this.currentPageId,
     required this.scanMode,
     required this.coverPageId,
-  }) : assert(pages.length <= maximumPages),
+    this.pageLimit = maximumPages,
+  }) : assert(pageLimit > 0 && pageLimit <= unlimitedPages),
+       assert(pages.length <= pageLimit),
        assert(
          currentPageId == null ||
              pages.any((page) => page.pageId == currentPageId),
@@ -51,6 +56,9 @@ final class ScanSession {
   /// Stable identity of the page used as the document cover.
   final String? coverPageId;
 
+  /// Tier-derived page allowance captured with the session.
+  final int pageLimit;
+
   /// Currently selected page, if the session is not empty.
   SessionPage? get currentPage {
     final selectedId = currentPageId;
@@ -69,10 +77,10 @@ final class ScanSession {
   }
 
   /// Whether another page can be added.
-  bool get canAddPage => pages.length < maximumPages;
+  bool get canAddPage => pages.length < pageLimit;
 
   /// Number of additional pages accepted by the session.
-  int get remainingCapacity => maximumPages - pages.length;
+  int get remainingCapacity => pageLimit - pages.length;
 
   /// Returns a validated copy.
   ScanSession copyWith({
@@ -91,6 +99,7 @@ final class ScanSession {
           : currentPageId ?? this.currentPageId,
       scanMode: scanMode,
       coverPageId: clearCoverPage ? null : coverPageId ?? this.coverPageId,
+      pageLimit: pageLimit,
     );
   }
 }

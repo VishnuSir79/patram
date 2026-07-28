@@ -10,6 +10,9 @@ import 'package:patram/features/image_enhancement/domain/entities/image_enhancem
 import 'package:patram/features/image_enhancement/domain/entities/image_enhancement_result.dart';
 import 'package:patram/features/image_enhancement/domain/repositories/image_enhancement_repository.dart';
 import 'package:patram/features/image_enhancement/presentation/providers/image_enhancement_provider.dart';
+import 'package:patram/features/premium/presentation/providers/premium_provider.dart';
+
+import '../premium/premium_test_doubles.dart';
 
 void main() {
   test(
@@ -21,7 +24,7 @@ void main() {
       final sessionController = container.read(
         documentSessionControllerProvider.notifier,
       );
-      sessionController.startSession([_pageInput(1)]);
+      await sessionController.startSession([_pageInput(1)]);
       final original = container
           .read(documentSessionControllerProvider)
           .session!
@@ -64,11 +67,9 @@ void main() {
       final repository = _FakeEnhancementRepository();
       final container = _container(repository);
       addTearDown(container.dispose);
-      container.read(documentSessionControllerProvider.notifier).startSession([
-        _pageInput(1),
-        _pageInput(2),
-        _pageInput(3),
-      ]);
+      await container
+          .read(documentSessionControllerProvider.notifier)
+          .startSession([_pageInput(1), _pageInput(2), _pageInput(3)]);
       final controller = container.read(
         imageEnhancementControllerProvider.notifier,
       );
@@ -100,11 +101,9 @@ void main() {
       final repository = _FakeEnhancementRepository(failOnOutputCall: 2);
       final container = _container(repository);
       addTearDown(container.dispose);
-      container.read(documentSessionControllerProvider.notifier).startSession([
-        _pageInput(1),
-        _pageInput(2),
-        _pageInput(3),
-      ]);
+      await container
+          .read(documentSessionControllerProvider.notifier)
+          .startSession([_pageInput(1), _pageInput(2), _pageInput(3)]);
       final controller = container.read(
         imageEnhancementControllerProvider.notifier,
       );
@@ -136,6 +135,9 @@ ProviderContainer _container(_FakeEnhancementRepository repository) {
       documentSessionIdFactoryProvider.overrideWithValue(ids.next),
       documentSessionClockProvider.overrideWithValue(
         () => DateTime.utc(2026, 7, 18),
+      ),
+      premiumAccessRepositoryProvider.overrideWithValue(
+        StaticPremiumAccessRepository(premium: false),
       ),
       imageEnhancementRepositoryProvider.overrideWithValue(repository),
     ],

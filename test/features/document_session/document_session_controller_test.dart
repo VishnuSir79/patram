@@ -1,12 +1,18 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:patram/features/document_session/data/repositories/memory_scan_session_repository.dart';
+import 'package:patram/features/document_session/domain/entities/document_session_failure.dart';
+import 'package:patram/features/document_session/domain/entities/scan_session.dart';
 import 'package:patram/features/document_session/domain/entities/session_image.dart';
 import 'package:patram/features/document_session/domain/entities/session_page.dart';
+import 'package:patram/features/document_session/domain/repositories/scan_session_recovery_repository.dart';
 import 'package:patram/features/document_session/presentation/providers/document_session_provider.dart';
+import 'package:patram/features/premium/presentation/providers/premium_provider.dart';
+
+import '../premium/premium_test_doubles.dart';
 
 void main() {
-  test('controller preserves selection and supports bounded history', () {
+  test('controller preserves selection and supports bounded history', () async {
     final repository = MemoryScanSessionRepository();
     final ids = _Ids();
     final container = ProviderContainer(
@@ -16,6 +22,9 @@ void main() {
         documentSessionClockProvider.overrideWithValue(
           () => DateTime.utc(2026, 7, 18),
         ),
+        premiumAccessRepositoryProvider.overrideWithValue(
+          StaticPremiumAccessRepository(premium: true),
+        ),
       ],
     );
     addTearDown(container.dispose);
@@ -23,10 +32,10 @@ void main() {
       documentSessionControllerProvider.notifier,
     );
 
-    controller.startSession([_pageInput(1), _pageInput(2)]);
+    await controller.startSession([_pageInput(1), _pageInput(2)]);
     controller.selectPage('id-2');
     controller.rotateCurrentPageRight();
-    controller.duplicateCurrentPage();
+    await controller.duplicateCurrentPage();
 
     var state = container.read(documentSessionControllerProvider);
     expect(state.session?.currentPageId, 'id-4');
@@ -71,6 +80,125 @@ void main() {
       expect(state.reorderInProgress, isTrue);
     },
   );
+
+  test('Free cannot exceed 25 pages or use Premium page editing', () async {
+    final repository = MemoryScanSessionRepository();
+    final access = StaticPremiumAccessRepository(premium: false);
+    final container = ProviderContainer(
+      overrides: [
+        scanSessionRepositoryProvider.overrideWithValue(repository),
+        documentSessionIdFactoryProvider.overrideWithValue(_Ids().next),
+        premiumAccessRepositoryProvider.overrideWithValue(access),
+      ],
+    );
+    addTearDown(container.dispose);
+    final controller = container.read(
+      documentSessionControllerProvider.notifier,
+    );
+
+    await controller.startSession([
+      _pageInput(1),
+      _pageInput(2),
+    ], pageLimit: ScanSession.unlimitedPages);
+    expect(
+      container.read(documentSessionControllerProvider).failure?.kind,
+      DocumentSessionFailureKind.premiumRequired,
+    );
+
+    await controller.startSession([_pageInput(1), _pageInput(2)]);
+    await controller.removeCurrentPage();
+    await controller.duplicateCurrentPage();
+    await controller.replaceCurrentPage(_pageInput(3));
+
+    final state = container.read(documentSessionControllerProvider);
+    expect(state.session?.pages, hasLength(2));
+    expect(state.failure?.kind, DocumentSessionFailureKind.premiumRequired);
+  });
+
+  test('verified Premium can create a document beyond 25 pages', () async {
+    final container = ProviderContainer(
+      overrides: [
+        scanSessionRepositoryProvider.overrideWithValue(
+          MemoryScanSessionRepository(),
+        ),
+        documentSessionIdFactoryProvider.overrideWithValue(_Ids().next),
+        premiumAccessRepositoryProvider.overrideWithValue(
+          StaticPremiumAccessRepository(premium: true),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await container
+        .read(documentSessionControllerProvider.notifier)
+        .startSession(
+          List.generate(26, _pageInput),
+          pageLimit: ScanSession.unlimitedPages,
+        );
+
+    final session = container.read(documentSessionControllerProvider).session;
+    expect(session?.pages, hasLength(26));
+    expect(session?.pageLimit, ScanSession.unlimitedPages);
+  });
+
+  test('restores the active document session after process death', () async {
+    final page = SessionPage.fromInput(
+      pageId: 'recovered-page',
+      input: _pageInput(1),
+    );
+    final recovered = ScanSession(
+      sessionId: 'recovered-session',
+      createdAt: DateTime.utc(2026, 7, 25),
+      pages: [page],
+      currentPageId: page.pageId,
+      scanMode: ScanMode.document,
+      coverPageId: page.pageId,
+    );
+    final container = ProviderContainer(
+      overrides: [
+        scanSessionRepositoryProvider.overrideWithValue(
+          MemoryScanSessionRepository(),
+        ),
+        scanSessionRecoveryRepositoryProvider.overrideWithValue(
+          _RecoveryRepository(recovered),
+        ),
+        premiumAccessRepositoryProvider.overrideWithValue(
+          StaticPremiumAccessRepository(premium: false),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    container.read(documentSessionControllerProvider);
+
+    for (var attempt = 0; attempt < 20; attempt += 1) {
+      if (container.read(documentSessionControllerProvider).session != null) {
+        break;
+      }
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    final state = container.read(documentSessionControllerProvider);
+    expect(state.session?.sessionId, 'recovered-session');
+    expect(state.session?.currentPageId, 'recovered-page');
+  });
+}
+
+final class _RecoveryRepository implements ScanSessionRecoveryRepository {
+  const _RecoveryRepository(this.session);
+
+  final ScanSession? session;
+
+  @override
+  Future<void> clear() async {}
+
+  @override
+  Future<ScanSession?> read() async => session;
+
+  @override
+  Future<void> save(ScanSession session) async {}
+
+  @override
+  Future<ScanSession> secureImages(ScanSession session) async => session;
 }
 
 final class _Ids {

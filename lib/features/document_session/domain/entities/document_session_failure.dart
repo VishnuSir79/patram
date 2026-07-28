@@ -3,6 +3,7 @@ enum DocumentSessionFailureKind {
   missingSession,
   missingPage,
   pageLimitReached,
+  premiumRequired,
   invalidReorder,
   imageUnavailable,
 }

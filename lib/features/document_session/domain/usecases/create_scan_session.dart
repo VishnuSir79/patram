@@ -14,8 +14,11 @@ final class CreateScanSession {
   ScanSession call({
     required List<NewSessionPage> pages,
     ScanMode scanMode = ScanMode.document,
+    int pageLimit = ScanSession.maximumPages,
   }) {
-    if (pages.length > ScanSession.maximumPages) {
+    if (pageLimit <= 0 ||
+        pageLimit > ScanSession.unlimitedPages ||
+        pages.length > pageLimit) {
       throw const DocumentSessionFailure(
         kind: DocumentSessionFailureKind.pageLimitReached,
         code: 'document_session_page_limit_reached',
@@ -34,6 +37,7 @@ final class CreateScanSession {
       currentPageId: firstPageId,
       scanMode: scanMode,
       coverPageId: firstPageId,
+      pageLimit: pageLimit,
     );
   }
 }

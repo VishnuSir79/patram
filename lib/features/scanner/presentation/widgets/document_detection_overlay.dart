@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:patram/app/theme/radius.dart';
 import 'package:patram/app/theme/spacing.dart';
+import 'package:patram/core/localization/patram_localizations.dart';
 import 'package:patram/features/scanner/domain/entities/document_detection.dart';
 import 'package:patram/features/scanner/domain/entities/document_geometry.dart';
 
@@ -56,16 +57,31 @@ class DetectionConfidenceIndicator extends StatelessWidget {
     final colors = theme.colorScheme;
     final value = detection?.confidence ?? 0;
     final label = switch (detection?.strength) {
-      DetectionStrength.strong => 'Page edges steady',
-      DetectionStrength.good => 'Page edges found',
-      DetectionStrength.weak => 'Adjust page position',
-      DetectionStrength.searching || null => 'Finding page edges',
+      DetectionStrength.strong => context.patramText(
+        english: 'Page edges steady',
+        hindi: 'पृष्ठ के किनारे स्थिर हैं',
+      ),
+      DetectionStrength.good => context.patramText(
+        english: 'Page edges found',
+        hindi: 'पृष्ठ के किनारे मिल गए',
+      ),
+      DetectionStrength.weak => context.patramText(
+        english: 'Adjust page position',
+        hindi: 'पृष्ठ की स्थिति ठीक करें',
+      ),
+      DetectionStrength.searching || null => context.patramText(
+        english: 'Finding page edges',
+        hindi: 'पृष्ठ के किनारे खोजे जा रहे हैं',
+      ),
     };
 
     return Semantics(
       container: true,
       liveRegion: true,
-      label: 'Document detection',
+      label: context.patramText(
+        english: 'Document detection',
+        hindi: 'दस्तावेज़ पहचान',
+      ),
       value: label,
       child: ExcludeSemantics(
         child: Material(

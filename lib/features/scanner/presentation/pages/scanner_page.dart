@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:patram/app/theme/radius.dart';
 import 'package:patram/app/theme/spacing.dart';
+import 'package:patram/core/localization/patram_localizations.dart';
 import 'package:patram/core/widgets/empty_state.dart';
 import 'package:patram/core/widgets/error_view.dart';
 import 'package:patram/core/widgets/loading_view.dart';
@@ -63,35 +64,59 @@ class _ScannerPageState extends ConsumerState<ScannerPage> {
     ref.listen<ScannerState>(scannerControllerProvider, (previous, next) {
       if (previous?.status != ScannerStatus.completed &&
           next.status == ScannerStatus.completed) {
-        unawaited(widget.onSessionReady(next.batch.pages));
+        unawaited(() async {
+          await widget.onSessionReady(next.batch.pages);
+          await ref.read(scannerControllerProvider.notifier).clearRecovery();
+        }());
       }
     });
 
     final title =
         state.status == ScannerStatus.reviewingCrop ||
             state.status == ScannerStatus.confirmingCrop
-        ? 'Adjust Page'
-        : 'Scan Document';
+        ? context.patramText(
+            english: 'Adjust Page',
+            hindi: 'पृष्ठ समायोजित करें',
+          )
+        : context.patramText(
+            english: 'Scan Document',
+            hindi: 'दस्तावेज़ स्कैन करें',
+          );
 
     return PatramScaffold(
       appBar: PatramAppBar(title: title),
       constrainBody: false,
       contentPadding: const EdgeInsets.all(AppSpacing.none),
       body: switch (state.status) {
-        ScannerStatus.initializing => const LoadingView(
-          message: 'Starting camera',
+        ScannerStatus.initializing => LoadingView(
+          message: context.patramText(
+            english: 'Starting camera',
+            hindi: 'कैमरा शुरू हो रहा है',
+          ),
         ),
-        ScannerStatus.suspended => const LoadingView(
-          message: 'Restoring camera',
+        ScannerStatus.suspended => LoadingView(
+          message: context.patramText(
+            english: 'Restoring camera',
+            hindi: 'कैमरा फिर से शुरू हो रहा है',
+          ),
         ),
-        ScannerStatus.importing => const LoadingView(
-          message: 'Opening photo picker',
+        ScannerStatus.importing => LoadingView(
+          message: context.patramText(
+            english: 'Opening photo picker',
+            hindi: 'फ़ोटो चयन खुल रहा है',
+          ),
         ),
-        ScannerStatus.processing => const LoadingView(
-          message: 'Finding page edges',
+        ScannerStatus.processing => LoadingView(
+          message: context.patramText(
+            english: 'Finding page edges',
+            hindi: 'पृष्ठ के किनारे खोजे जा रहे हैं',
+          ),
         ),
-        ScannerStatus.completed => const LoadingView(
-          message: 'Preparing pages',
+        ScannerStatus.completed => LoadingView(
+          message: context.patramText(
+            english: 'Preparing pages',
+            hindi: 'पृष्ठ तैयार किए जा रहे हैं',
+          ),
         ),
         ScannerStatus.error => _ScannerBlockingError(
           failure: state.failure,
@@ -126,7 +151,12 @@ class _ScannerCameraView extends ConsumerWidget {
     if (cameraController == null ||
         !cameraController.value.isInitialized ||
         session == null) {
-      return const LoadingView(message: 'Starting camera');
+      return LoadingView(
+        message: context.patramText(
+          english: 'Starting camera',
+          hindi: 'कैमरा शुरू हो रहा है',
+        ),
+      );
     }
 
     final controlsEnabled = state.controlsEnabled;
@@ -161,8 +191,14 @@ class _ScannerCameraView extends ConsumerWidget {
                       ? Icons.flash_on_rounded
                       : Icons.flash_off_rounded,
                   label: session.flashMode == ScannerFlashMode.torch
-                      ? 'Turn flash off'
-                      : 'Turn flash on',
+                      ? context.patramText(
+                          english: 'Turn flash off',
+                          hindi: 'फ़्लैश बंद करें',
+                        )
+                      : context.patramText(
+                          english: 'Turn flash on',
+                          hindi: 'फ़्लैश चालू करें',
+                        ),
                   selected: session.flashMode == ScannerFlashMode.torch,
                   onPressed: controlsEnabled && session.flashAvailable
                       ? scannerController.toggleFlash
@@ -187,7 +223,7 @@ class _ScannerCameraView extends ConsumerWidget {
               children: [
                 if (state.failure case final failure?) ...[
                   ScannerNotice(
-                    message: _noticeFor(failure),
+                    message: _noticeFor(context, failure),
                     onDismiss: scannerController.clearFailure,
                   ),
                   const SizedBox(height: AppSpacing.sm),
@@ -209,7 +245,10 @@ class _ScannerCameraView extends ConsumerWidget {
                   children: [
                     ScannerControlButton(
                       icon: Icons.photo_library_outlined,
-                      label: 'Import from gallery',
+                      label: context.patramText(
+                        english: 'Import from gallery',
+                        hindi: 'गैलरी से चुनें',
+                      ),
                       onPressed: controlsEnabled
                           ? scannerController.importFromGallery
                           : null,
@@ -223,7 +262,10 @@ class _ScannerCameraView extends ConsumerWidget {
                     session.cameras.length > 1
                         ? ScannerControlButton(
                             icon: Icons.cameraswitch_outlined,
-                            label: 'Switch camera',
+                            label: context.patramText(
+                              english: 'Switch camera',
+                              hindi: 'कैमरा बदलें',
+                            ),
                             onPressed: controlsEnabled
                                 ? scannerController.switchCamera
                                 : null,
@@ -234,7 +276,7 @@ class _ScannerCameraView extends ConsumerWidget {
                 if (state.canFinish) ...[
                   const SizedBox(height: AppSpacing.md),
                   PrimaryButton(
-                    label: _continueLabel(state.batch.pages.length),
+                    label: _continueLabel(context, state.batch.pages.length),
                     icon: Icons.arrow_forward_rounded,
                     expand: false,
                     onPressed: controlsEnabled
@@ -261,7 +303,12 @@ class _CropReviewView extends ConsumerWidget {
     final controller = ref.read(scannerControllerProvider.notifier);
     final draft = state.cropDraft;
     if (draft == null) {
-      return const LoadingView(message: 'Preparing crop');
+      return LoadingView(
+        message: context.patramText(
+          english: 'Preparing crop',
+          hindi: 'क्रॉप तैयार हो रहा है',
+        ),
+      );
     }
     final theme = Theme.of(context);
     final detected = draft.analysis.detection.isDetected;
@@ -283,8 +330,18 @@ class _CropReviewView extends ConsumerWidget {
                   liveRegion: true,
                   child: Text(
                     detected
-                        ? 'Edges found automatically. Adjust any corner that is not exact.'
-                        : 'Edges need review. Move each corner to the page boundary.',
+                        ? context.patramText(
+                            english:
+                                'Edges found automatically. Adjust any corner that is not exact.',
+                            hindi:
+                                'किनारे अपने आप मिल गए हैं। जो कोना सही न हो, उसे समायोजित करें।',
+                          )
+                        : context.patramText(
+                            english:
+                                'Edges need review. Move each corner to the page boundary.',
+                            hindi:
+                                'किनारों की जाँच करें। हर कोने को पृष्ठ की सीमा पर रखें।',
+                          ),
                     style: theme.textTheme.bodyMedium,
                   ),
                 ),
@@ -316,7 +373,11 @@ class _CropReviewView extends ConsumerWidget {
                     Padding(
                       padding: const EdgeInsets.only(bottom: AppSpacing.sm),
                       child: Text(
-                        'Move the corners so they outline one complete page.',
+                        context.patramText(
+                          english:
+                              'Move the corners so they outline one complete page.',
+                          hindi: 'कोनों को इस तरह रखें कि पूरा पृष्ठ घिर जाए।',
+                        ),
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: theme.colorScheme.error,
                         ),
@@ -324,7 +385,7 @@ class _CropReviewView extends ConsumerWidget {
                     ),
                   if (state.failure case final failure?) ...[
                     ScannerNotice(
-                      message: _noticeFor(failure),
+                      message: _noticeFor(context, failure),
                       onDismiss: controller.clearFailure,
                     ),
                     const SizedBox(height: AppSpacing.sm),
@@ -335,13 +396,19 @@ class _CropReviewView extends ConsumerWidget {
                     runSpacing: AppSpacing.sm,
                     children: [
                       SecondaryButton(
-                        label: 'Retake',
+                        label: context.patramText(
+                          english: 'Retake',
+                          hindi: 'फिर से लें',
+                        ),
                         icon: Icons.replay_rounded,
                         expand: false,
                         onPressed: isConfirming ? null : controller.retakeCrop,
                       ),
                       SecondaryButton(
-                        label: 'Rotate',
+                        label: context.patramText(
+                          english: 'Rotate',
+                          hindi: 'घुमाएँ',
+                        ),
                         icon: Icons.rotate_90_degrees_cw_outlined,
                         expand: false,
                         onPressed: isConfirming
@@ -349,11 +416,17 @@ class _CropReviewView extends ConsumerWidget {
                             : controller.rotateCropClockwise,
                       ),
                       PrimaryButton(
-                        label: 'Continue',
+                        label: context.patramText(
+                          english: 'Continue',
+                          hindi: 'जारी रखें',
+                        ),
                         icon: Icons.arrow_forward_rounded,
                         expand: false,
                         isLoading: isConfirming,
-                        loadingSemanticLabel: 'Flattening page',
+                        loadingSemanticLabel: context.patramText(
+                          english: 'Flattening page',
+                          hindi: 'पृष्ठ सीधा किया जा रहा है',
+                        ),
                         onPressed: draft.canConfirm && !isConfirming
                             ? controller.confirmCrop
                             : null,
@@ -388,11 +461,20 @@ class _PageLimitView extends StatelessWidget {
       child: Center(
         child: EmptyState(
           icon: Icons.library_books_outlined,
-          title: '$pageCount pages ready',
-          message:
-              'This scan has reached the $maximumPages-page limit. Continue with the pages in capture order.',
+          title: context.patramText(
+            english: '$pageCount pages ready',
+            hindi: '$pageCount पृष्ठ तैयार हैं',
+          ),
+          message: context.patramText(
+            english: maximumPages == 25
+                ? 'This version supports up to 25 pages per document. Continue with the pages in capture order.'
+                : 'This scan has reached the $maximumPages-page limit. Continue with the pages in capture order.',
+            hindi: maximumPages == 25
+                ? 'यह संस्करण प्रति दस्तावेज़ अधिकतम 25 पृष्ठों का समर्थन करता है। पृष्ठों को उसी क्रम में आगे बढ़ाएँ।'
+                : 'यह स्कैन $maximumPages पृष्ठों की सीमा तक पहुँच गया है। पृष्ठों को उसी क्रम में आगे बढ़ाएँ।',
+          ),
           action: PrimaryButton(
-            label: 'Continue',
+            label: context.patramText(english: 'Continue', hindi: 'जारी रखें'),
             icon: Icons.arrow_forward_rounded,
             onPressed: onContinue,
           ),
@@ -412,7 +494,16 @@ class _PageCount extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final label = count == 0 ? 'First page' : 'Page $count of $maximumPages';
+    final label = count == 0
+        ? context.patramText(english: 'First page', hindi: 'पहला पृष्ठ')
+        : context.patramText(
+            english: maximumPages == ScanBatch.unlimitedMaximumPages
+                ? 'Page $count'
+                : 'Page $count of $maximumPages',
+            hindi: maximumPages == ScanBatch.unlimitedMaximumPages
+                ? 'पृष्ठ $count'
+                : 'पृष्ठ $count, कुल $maximumPages',
+          );
     return Semantics(
       label: label,
       child: ExcludeSemantics(
@@ -451,7 +542,10 @@ class _ZoomValue extends StatelessWidget {
     final label = '${zoom.toStringAsFixed(1)}×';
 
     return Semantics(
-      label: 'Camera zoom $label',
+      label: context.patramText(
+        english: 'Camera zoom $label',
+        hindi: 'कैमरा ज़ूम $label',
+      ),
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: colors.scrim,
@@ -484,8 +578,14 @@ class _ScannerGuidance extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final message = detection?.strength == DetectionStrength.strong
-        ? 'Hold steady and capture'
-        : 'Keep the full page inside the guides';
+        ? context.patramText(
+            english: 'Hold steady and capture',
+            hindi: 'स्थिर रखें और कैप्चर करें',
+          )
+        : context.patramText(
+            english: 'Keep the full page inside the guides',
+            hindi: 'पूरा पृष्ठ गाइड के भीतर रखें',
+          );
 
     return Flexible(
       child: Semantics(
@@ -523,64 +623,131 @@ class _ScannerBlockingError extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final copy = _blockingCopyFor(failure?.kind);
+    final copy = _blockingCopyFor(context, failure?.kind);
     return ErrorView(
       title: copy.title,
       message: copy.message,
-      retryLabel: 'Try again',
+      retryLabel: context.patramText(
+        english: 'Try again',
+        hindi: 'फिर प्रयास करें',
+      ),
       onRetry: onRetry,
     );
   }
 }
 
-({String title, String message}) _blockingCopyFor(ScannerFailureKind? kind) {
+({String title, String message}) _blockingCopyFor(
+  BuildContext context,
+  ScannerFailureKind? kind,
+) {
   return switch (kind) {
     ScannerFailureKind.permissionDenied => (
-      title: 'Camera access is off',
-      message:
-          'Allow camera access in Android Settings, then return to scan your document.',
+      title: context.patramText(
+        english: 'Camera access is off',
+        hindi: 'कैमरा अनुमति बंद है',
+      ),
+      message: context.patramText(
+        english:
+            'Allow camera access in Android Settings, then return to scan your document.',
+        hindi:
+            'Android सेटिंग्स में कैमरा अनुमति दें, फिर दस्तावेज़ स्कैन करने के लिए लौटें।',
+      ),
     ),
     ScannerFailureKind.permissionRestricted => (
-      title: 'Camera access is restricted',
-      message: 'This device does not currently allow Patram to use the camera.',
+      title: context.patramText(
+        english: 'Camera access is restricted',
+        hindi: 'कैमरा उपयोग प्रतिबंधित है',
+      ),
+      message: context.patramText(
+        english:
+            'This device does not currently allow Patram to use the camera.',
+        hindi: 'यह डिवाइस अभी Patram को कैमरा उपयोग नहीं करने देता।',
+      ),
     ),
     ScannerFailureKind.noCamera => (
-      title: 'No camera is available',
-      message: 'Patram could not find a camera that can capture this page.',
+      title: context.patramText(
+        english: 'No camera is available',
+        hindi: 'कैमरा उपलब्ध नहीं है',
+      ),
+      message: context.patramText(
+        english: 'Patram could not find a camera that can capture this page.',
+        hindi: 'Patram को इस पृष्ठ को कैप्चर करने वाला कैमरा नहीं मिला।',
+      ),
     ),
     ScannerFailureKind.detectionFailed || ScannerFailureKind.cropFailed => (
-      title: 'This page could not be prepared',
-      message: 'The original image is unchanged. Try capturing the page again.',
+      title: context.patramText(
+        english: 'This page could not be prepared',
+        hindi: 'यह पृष्ठ तैयार नहीं हो सका',
+      ),
+      message: context.patramText(
+        english:
+            'The original image is unchanged. Try capturing the page again.',
+        hindi: 'मूल छवि सुरक्षित है। पृष्ठ को फिर से कैप्चर करें।',
+      ),
     ),
     _ => (
-      title: 'Camera could not start',
-      message: 'Your confirmed pages are safe. Try starting the camera again.',
+      title: context.patramText(
+        english: 'Camera could not start',
+        hindi: 'कैमरा शुरू नहीं हो सका',
+      ),
+      message: context.patramText(
+        english:
+            'Your confirmed pages are safe. Try starting the camera again.',
+        hindi: 'आपके पुष्टि किए गए पृष्ठ सुरक्षित हैं। कैमरा फिर शुरू करें।',
+      ),
     ),
   };
 }
 
-String _noticeFor(ScannerFailure failure) {
+String _noticeFor(BuildContext context, ScannerFailure failure) {
   return switch (failure.kind) {
-    ScannerFailureKind.captureFailed =>
-      'The page was not captured. Hold steady and try again.',
-    ScannerFailureKind.importFailed =>
-      'The image was not imported. Choose it again when ready.',
-    ScannerFailureKind.controlUnavailable =>
-      'That camera control is not available on this device.',
-    ScannerFailureKind.detectionFailed =>
-      'Automatic edges are unavailable. Retake this page to try again.',
-    ScannerFailureKind.cropFailed =>
-      'The page could not be flattened. Adjust the corners and try again.',
-    ScannerFailureKind.storageFailed =>
-      'Patram could not safely update this scan. Try again.',
-    ScannerFailureKind.documentLimitReached =>
-      'This scan already contains the maximum 25 pages.',
-    _ => 'The scanner could not complete that action. Try again.',
+    ScannerFailureKind.captureFailed => context.patramText(
+      english: 'The page was not captured. Hold steady and try again.',
+      hindi: 'पृष्ठ कैप्चर नहीं हुआ। स्थिर रखें और फिर प्रयास करें।',
+    ),
+    ScannerFailureKind.importFailed => context.patramText(
+      english: 'The image was not imported. Choose it again when ready.',
+      hindi: 'छवि आयात नहीं हुई। तैयार होने पर उसे फिर चुनें।',
+    ),
+    ScannerFailureKind.controlUnavailable => context.patramText(
+      english: 'That camera control is not available on this device.',
+      hindi: 'यह कैमरा नियंत्रण इस डिवाइस पर उपलब्ध नहीं है।',
+    ),
+    ScannerFailureKind.detectionFailed => context.patramText(
+      english:
+          'Automatic edges are unavailable. Retake this page to try again.',
+      hindi: 'किनारे अपने आप नहीं मिले। पृष्ठ को फिर से कैप्चर करें।',
+    ),
+    ScannerFailureKind.cropFailed => context.patramText(
+      english:
+          'The page could not be flattened. Adjust the corners and try again.',
+      hindi: 'पृष्ठ सीधा नहीं हो सका। कोनों को समायोजित करके फिर प्रयास करें।',
+    ),
+    ScannerFailureKind.storageFailed => context.patramText(
+      english: 'Patram could not safely update this scan. Try again.',
+      hindi: 'Patram इस स्कैन को सुरक्षित रूप से अपडेट नहीं कर सका।',
+    ),
+    ScannerFailureKind.documentLimitReached => context.patramText(
+      english:
+          'Free version supports up to 25 pages per document. Upgrade to Patram Premium to scan documents with more than 25 pages.',
+      hindi:
+          'मुफ़्त संस्करण प्रति दस्तावेज़ अधिकतम 25 पृष्ठों का समर्थन करता है। 25 से अधिक पृष्ठ स्कैन करने के लिए पत्रम् प्रीमियम में अपग्रेड करें।',
+    ),
+    _ => context.patramText(
+      english: 'The scanner could not complete that action. Try again.',
+      hindi: 'स्कैनर यह कार्य पूरा नहीं कर सका। फिर प्रयास करें।',
+    ),
   };
 }
 
-String _continueLabel(int pageCount) {
+String _continueLabel(BuildContext context, int pageCount) {
   return pageCount == 1
-      ? 'Continue with 1 page'
-      : 'Continue with $pageCount pages';
+      ? context.patramText(
+          english: 'Continue with 1 page',
+          hindi: '1 पृष्ठ के साथ जारी रखें',
+        )
+      : context.patramText(
+          english: 'Continue with $pageCount pages',
+          hindi: '$pageCount पृष्ठों के साथ जारी रखें',
+        );
 }

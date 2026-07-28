@@ -13,6 +13,9 @@ import 'package:patram/features/image_enhancement/domain/entities/image_enhancem
 import 'package:patram/features/image_enhancement/domain/repositories/image_enhancement_repository.dart';
 import 'package:patram/features/image_enhancement/presentation/providers/image_enhancement_provider.dart';
 import 'package:patram/features/image_enhancement/presentation/widgets/image_enhancement_sheet.dart';
+import 'package:patram/features/premium/presentation/providers/premium_provider.dart';
+
+import '../premium/premium_test_doubles.dart';
 
 void main() {
   testWidgets('previews, compares, and applies a filter with large text', (
@@ -31,13 +34,15 @@ void main() {
           _FakeEnhancementRepository(),
         ),
         documentSessionIdFactoryProvider.overrideWithValue(ids.next),
+        premiumAccessRepositoryProvider.overrideWithValue(
+          StaticPremiumAccessRepository(premium: false),
+        ),
       ],
     );
     addTearDown(container.dispose);
-    container.read(documentSessionControllerProvider.notifier).startSession([
-      _pageInput(1),
-      _pageInput(2),
-    ]);
+    await container
+        .read(documentSessionControllerProvider.notifier)
+        .startSession([_pageInput(1), _pageInput(2)]);
 
     await tester.pumpWidget(
       UncontrolledProviderScope(

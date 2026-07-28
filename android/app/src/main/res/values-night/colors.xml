@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="patram_canvas">#171416</color>
+    <color name="patram_fig">#583B52</color>
+    <color name="patram_copper">#C78560</color>
 </resources>

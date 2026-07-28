@@ -143,20 +143,26 @@ final class CropReviewDraft {
 
 /// Ordered page collection for one active scan session.
 final class ScanBatch {
-  /// Absolute page maximum defined by the frozen MVP requirements.
-  static const absoluteMaximumPages = 25;
+  /// Free-tier page maximum.
+  static const freeMaximumPages = 25;
+
+  /// Practical integer sentinel representing no commercial page limit.
+  static const unlimitedMaximumPages = 0x7fffffff;
+
+  /// Backward-compatible name for the Free default.
+  static const absoluteMaximumPages = freeMaximumPages;
 
   /// Creates an immutable batch.
   ScanBatch({
     List<PreparedPage> pages = const [],
     this.maximumPages = absoluteMaximumPages,
-  }) : assert(maximumPages > 0 && maximumPages <= absoluteMaximumPages),
+  }) : assert(maximumPages > 0 && maximumPages <= unlimitedMaximumPages),
        assert(pages.length <= maximumPages),
        pages = List.unmodifiable(pages);
 
   /// Creates an empty scan batch without allocating a mutable list.
   const ScanBatch.empty({this.maximumPages = absoluteMaximumPages})
-    : assert(maximumPages > 0 && maximumPages <= absoluteMaximumPages),
+    : assert(maximumPages > 0 && maximumPages <= unlimitedMaximumPages),
       pages = const [];
 
   /// Flattened pages in capture order.

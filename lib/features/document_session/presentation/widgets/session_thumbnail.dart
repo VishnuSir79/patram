@@ -3,6 +3,7 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:patram/app/theme/radius.dart';
 import 'package:patram/app/theme/spacing.dart';
+import 'package:patram/core/localization/patram_localizations.dart';
 import 'package:patram/features/document_session/domain/entities/session_page.dart';
 import 'package:patram/features/document_session/domain/repositories/session_image_repository.dart';
 import 'package:patram/features/document_session/presentation/widgets/session_image_view.dart';
@@ -49,23 +50,43 @@ class SessionThumbnail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final moveEarlier = CustomSemanticsAction(label: 'Move page earlier');
-    final moveLater = CustomSemanticsAction(label: 'Move page later');
+    final moveEarlier = CustomSemanticsAction(
+      label: context.patramText(
+        english: 'Move page earlier',
+        hindi: 'पृष्ठ पहले ले जाएँ',
+      ),
+    );
+    final moveLater = CustomSemanticsAction(
+      label: context.patramText(
+        english: 'Move page later',
+        hindi: 'पृष्ठ बाद में ले जाएँ',
+      ),
+    );
     final pageNumber = index + 1;
     final status = [
-      if (isSelected) 'selected',
-      if (isCover) 'cover page',
+      if (isSelected)
+        context.patramText(english: 'selected', hindi: 'चुना गया'),
+      if (isCover) context.patramText(english: 'cover page', hindi: 'मुखपृष्ठ'),
     ].join(', ');
     final label = status.isEmpty
-        ? 'Page $pageNumber of $totalPages'
-        : 'Page $pageNumber of $totalPages, $status';
+        ? context.patramText(
+            english: 'Page $pageNumber of $totalPages',
+            hindi: 'पृष्ठ $pageNumber, कुल $totalPages',
+          )
+        : context.patramText(
+            english: 'Page $pageNumber of $totalPages, $status',
+            hindi: 'पृष्ठ $pageNumber, कुल $totalPages, $status',
+          );
 
     return Semantics(
       container: true,
       button: true,
       selected: isSelected,
       label: label,
-      hint: 'Tap to select. Long press and drag to reorder.',
+      hint: context.patramText(
+        english: 'Tap to select. Long press and drag to reorder.',
+        hindi: 'चुनने के लिए टैप करें। क्रम बदलने के लिए देर तक दबाकर खींचें।',
+      ),
       onTap: onSelected,
       customSemanticsActions: {
         moveEarlier: ?onMoveEarlier,

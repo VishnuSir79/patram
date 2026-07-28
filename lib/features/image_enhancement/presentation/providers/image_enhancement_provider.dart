@@ -163,9 +163,9 @@ final class ImageEnhancementController extends Notifier<ImageEnhancementState> {
         await _discardMetadata(metadata);
         return false;
       }
-      ref.read(documentSessionControllerProvider.notifier).applyEnhancements({
-        page.pageId: metadata,
-      });
+      await ref
+          .read(documentSessionControllerProvider.notifier)
+          .applyEnhancements({page.pageId: metadata});
       await _commitMetadata(metadata);
       if (generation == _requestGeneration) {
         state = state.copyWith(
@@ -229,7 +229,7 @@ final class ImageEnhancementController extends Notifier<ImageEnhancementState> {
         await _discardAll(outputs.values);
         return false;
       }
-      ref
+      await ref
           .read(documentSessionControllerProvider.notifier)
           .applyEnhancements(outputs);
       await _commitAll(outputs.values);

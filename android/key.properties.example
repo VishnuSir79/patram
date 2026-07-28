@@ -1,0 +1,4 @@
+storeFile=C:/secure/patram-upload.jks
+storePassword=replace-with-secret
+keyAlias=patram-upload
+keyPassword=replace-with-secret

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:patram/app/theme/radius.dart';
 import 'package:patram/app/theme/spacing.dart';
+import 'package:patram/core/localization/patram_localizations.dart';
 import 'package:patram/features/document_session/domain/entities/session_image.dart';
 import 'package:patram/features/document_session/domain/entities/session_page.dart';
 import 'package:patram/features/document_session/domain/repositories/session_image_repository.dart';
@@ -33,11 +34,17 @@ class EnhancementPreviewSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final filterLabel = enhancementFilterLabel(state.selectedFilter);
+    final filterLabel = enhancementFilterLabel(context, state.selectedFilter);
     return Semantics(
       image: true,
-      label: '$filterLabel preview for page $pageNumber',
-      hint: 'Press and hold to show the image before enhancement',
+      label: context.patramText(
+        english: '$filterLabel preview for page $pageNumber',
+        hindi: 'पृष्ठ $pageNumber का $filterLabel पूर्वावलोकन',
+      ),
+      hint: context.patramText(
+        english: 'Press and hold to show the image before enhancement',
+        hindi: 'सुधार से पहले की छवि देखने के लिए दबाकर रखें',
+      ),
       child: ExcludeSemantics(
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -76,7 +83,9 @@ class EnhancementPreviewSurface extends StatelessWidget {
                     top: AppSpacing.sm,
                     start: AppSpacing.sm,
                     child: _PreviewLabel(
-                      label: state.isShowingOriginal ? 'Before' : filterLabel,
+                      label: state.isShowingOriginal
+                          ? context.patramText(english: 'Before', hindi: 'पहले')
+                          : filterLabel,
                     ),
                   ),
                 ],
@@ -144,7 +153,10 @@ class _SessionPreview extends StatelessWidget {
       image: image,
       variant: SessionImageVariant.preview,
       quarterTurns: quarterTurns,
-      semanticLabel: 'Document preview',
+      semanticLabel: context.patramText(
+        english: 'Document preview',
+        hindi: 'दस्तावेज़ पूर्वावलोकन',
+      ),
     );
   }
 }
