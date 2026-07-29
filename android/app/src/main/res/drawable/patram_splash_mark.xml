@@ -6,6 +6,9 @@
     android:viewportHeight="108">
     <path
         android:fillColor="#583B52"
+        android:pathData="M23.6,0 L84.4,0 C97.4,0 108,10.6 108,23.6 L108,84.4 C108,97.4 97.4,108 84.4,108 L23.6,108 C10.6,108 0,97.4 0,84.4 L0,23.6 C0,10.6 10.6,0 23.6,0 Z" />
+    <path
+        android:fillColor="#F8F6F1"
         android:pathData="M33,19 L67,19 L82,34 L82,87 C82,88.7 80.7,90 79,90 L33,90 C31.3,90 30,88.7 30,87 L30,22 C30,20.3 31.3,19 33,19 Z" />
     <path
         android:fillColor="#9A5A38"
@@ -13,7 +16,7 @@
     <path
         android:fillColor="@android:color/transparent"
         android:pathData="M43,49 L70,49 M45,49 L45,70 M45,57 C54,53 64,56 64,62 C64,68 54,71 45,67 M70,49 L70,75"
-        android:strokeColor="#F8F6F1"
+        android:strokeColor="#9A5A38"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
         android:strokeWidth="3.4" />

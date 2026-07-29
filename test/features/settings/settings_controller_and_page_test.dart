@@ -212,6 +212,14 @@ void main() {
       );
 
       expect(find.text('Support & About'), findsOneWidget);
+      expect(find.text('Patram (पत्रम्)'), findsOneWidget);
+      final logo = tester.widget<Image>(find.byType(Image));
+      expect(logo.image, isA<AssetImage>());
+      expect(
+        (logo.image as AssetImage).assetName,
+        'assets/brand/patram_app_icon.png',
+      );
+      expect(logo.semanticLabel, 'Patram logo');
       expect(find.text('1.0.0 (11)'), findsOneWidget);
       expect(find.text('Contact Support'), findsOneWidget);
       expect(find.text('support@patram.app'), findsOneWidget);

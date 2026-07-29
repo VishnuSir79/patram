@@ -30,7 +30,19 @@ final class SupportAboutPage extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
         children: [
-          const SectionHeader(title: 'Patram'),
+          Center(
+            child: Image.asset(
+              'assets/brand/patram_app_icon.png',
+              width: AppSpacing.hero,
+              height: AppSpacing.hero,
+              semanticLabel: context.patramText(
+                english: 'Patram logo',
+                hindi: 'पत्रम् लोगो',
+              ),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.md),
+          const SectionHeader(title: 'Patram (पत्रम्)'),
           const SizedBox(height: AppSpacing.sm),
           Text(
             context.patramText(
