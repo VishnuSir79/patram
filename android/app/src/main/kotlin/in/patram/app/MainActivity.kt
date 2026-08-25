@@ -14,6 +14,7 @@ import java.util.concurrent.Executors
 class MainActivity : FlutterFragmentActivity() {
     private val visionExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var developerScannerLabProcessor: DeveloperScannerLabProcessor? = null
     private var ocrProcessor: OcrProcessor? = null
     private var secureStorageProcessor: SecureStorageProcessor? = null
     private var backupDocumentProcessor: BackupDocumentProcessor? = null
@@ -109,6 +110,55 @@ class MainActivity : FlutterFragmentActivity() {
                             "On-device document processing could not complete.",
                             null,
                         )
+                    }
+                }
+            }
+        }
+        if (BuildConfig.DEBUG) {
+            val labProcessor = DeveloperScannerLabProcessor(
+                processor,
+                enhancementProcessor,
+                ScannerDebugBundleExporter(applicationContext),
+            )
+            developerScannerLabProcessor = labProcessor
+            MethodChannel(
+                flutterEngine.dartExecutor.binaryMessenger,
+                DEVELOPER_SCANNER_LAB_CHANNEL,
+            ).setMethodCallHandler { call, result ->
+                visionExecutor.execute {
+                    try {
+                        val response: Any? = when (call.method) {
+                            "loadSource" -> labProcessor.loadSource(
+                                requireNotNull(call.argument<String>("path")),
+                            )
+                            "analyzeGeometry" -> labProcessor.analyzeGeometry(
+                                methodArguments(call),
+                            )
+                            "enhance" -> labProcessor.enhance(methodArguments(call))
+                            "exportDebugBundle" -> labProcessor.exportDebugBundle(
+                                methodArguments(call),
+                            )
+                            "clear" -> {
+                                labProcessor.clear()
+                                true
+                            }
+                            else -> null
+                        }
+                        mainHandler.post {
+                            if (response == null) {
+                                result.notImplemented()
+                            } else {
+                                result.success(response)
+                            }
+                        }
+                    } catch (_: Exception) {
+                        mainHandler.post {
+                            result.error(
+                                "developer_scanner_lab_failed",
+                                "Scanner Lab processing could not complete.",
+                                null,
+                            )
+                        }
                     }
                 }
             }
@@ -323,6 +373,8 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
+        developerScannerLabProcessor?.clear()
+        developerScannerLabProcessor = null
         ocrProcessor?.close()
         ocrProcessor = null
         secureStorageProcessor?.clearDecryptedFiles()
@@ -358,9 +410,20 @@ class MainActivity : FlutterFragmentActivity() {
         return requireNotNull(call.argument<Number>(name)).toDouble()
     }
 
+    private fun methodArguments(
+        call: io.flutter.plugin.common.MethodCall,
+    ): Map<String, Any?> {
+        val arguments = requireNotNull(call.arguments as? Map<*, *>)
+        return arguments.entries.associate { entry ->
+            requireNotNull(entry.key as? String) to entry.value
+        }
+    }
+
     private companion object {
         const val DOCUMENT_VISION_CHANNEL = "in.patram.app/document_vision"
         const val OCR_CHANNEL = "in.patram.app/ocr"
+        const val DEVELOPER_SCANNER_LAB_CHANNEL =
+            "in.patram.app/developer_scanner_lab"
         const val SECURE_STORAGE_CHANNEL = "in.patram.app/secure_storage"
         const val BACKUP_DOCUMENT_CHANNEL = "in.patram.app/backup_documents"
         const val IMAGE_EXPORT_CHANNEL = "in.patram.app/image_export"
