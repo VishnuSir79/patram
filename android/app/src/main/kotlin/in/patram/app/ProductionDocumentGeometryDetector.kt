@@ -203,16 +203,8 @@ internal class ScannerGeometryEngineV3 {
                 Imgproc.MORPH_GRADIENT,
                 supportKernel,
             )
-            Core.bitwise_or(fusedEdges, paperBoundary, fusedEdges)
-            Imgproc.morphologyEx(
-                fusedEdges,
-                fusedEdges,
-                Imgproc.MORPH_CLOSE,
-                closeKernel,
-                Point(-1.0, -1.0),
-                EDGE_CLOSE_ITERATIONS,
-            )
-            Imgproc.dilate(fusedEdges, supportedEdges, supportKernel)
+            // Paper masks propose polygons; they must not supply their own border evidence.
+            // Keep supportedEdges image-derived for Hough proposals, validation and refinement.
 
             val proposals = buildList {
                 addAll(contourCandidates(paperBoundary, CandidateSource.PAPER_BOUNDARY))
