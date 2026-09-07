@@ -72,6 +72,8 @@ internal data class ProductionGeometryAnalysis(
     val debugArtifacts: GeometryDebugArtifacts? = null,
 )
 
+internal data class GeometryTrackingFrame(val size: Size, val region: Rect?)
+
 internal data class GeometryDebugArtifacts(
     val illumination: Mat,
     val edgeMap: Mat,
@@ -89,11 +91,13 @@ internal data class GeometryDebugArtifacts(
 }
 
 /**
- * Production page detector based on page-scale paper masks and geometric cues.
- * Area contributes only one bounded score term after the page-size rejection gate.
+ * Document-only geometry detector. Proposals come from observed image edges;
+ * acceptance uses the quadrilateral, its boundary, corners and interior surface.
  */
 internal class ScannerGeometryEngineV3 {
     private var previousAcceptedCorners: List<Point>? = null
+    private var previousTemporalContext: String? = null
+    private var missedDetections = 0
 
     @Synchronized
     fun detect(
@@ -101,8 +105,15 @@ internal class ScannerGeometryEngineV3 {
         color: Mat?,
         tuning: DocumentDetectionTuning,
         collectDebugArtifacts: Boolean = false,
+        temporalContext: String? = null,
+        trackingFrame: GeometryTrackingFrame? = null,
     ): ProductionGeometryAnalysis {
         require(!gray.empty())
+        if (temporalContext == null || temporalContext != previousTemporalContext) {
+            previousAcceptedCorners = null
+            missedDetections = 0
+        }
+        previousTemporalContext = temporalContext
         val reducedGray = boundedResize(gray, MAXIMUM_ANALYSIS_DIMENSION)
         val reducedColor = color?.let { input ->
             if (input.size() == reducedGray.size()) input else Mat().also { output ->
@@ -129,11 +140,8 @@ internal class ScannerGeometryEngineV3 {
         val sobelEdges = Mat()
         val fusedEdges = Mat()
         val supportedEdges = Mat()
-        val textMask = Mat()
         val paperMask = Mat()
-        val paperLikelihood = Mat()
         val cornerResponse = Mat()
-        val paperBoundary = Mat()
         val closeKernel = Imgproc.getStructuringElement(
             Imgproc.MORPH_RECT,
             Size(EDGE_CLOSE_KERNEL, EDGE_CLOSE_KERNEL),
@@ -186,23 +194,10 @@ internal class ScannerGeometryEngineV3 {
             )
             Imgproc.dilate(fusedEdges, supportedEdges, supportKernel)
 
-            createTextMask(adaptiveGray, textMask)
-            val segmentationReasons = createPaperMask(
-                denoised, normalized, reducedColor, canny, paperLikelihood, paperMask,
-            )
             Imgproc.cornerMinEigenVal(adaptiveGray, cornerResponse, 3, 3)
-            Imgproc.morphologyEx(
-                paperMask,
-                paperBoundary,
-                Imgproc.MORPH_GRADIENT,
-                supportKernel,
-            )
-            // Paper masks propose polygons; they must not supply their own border evidence.
-            // Keep supportedEdges image-derived for Hough proposals, validation and refinement.
 
             val proposals = buildList {
-                addAll(contourCandidates(paperBoundary, CandidateSource.PAPER_BOUNDARY))
-                addAll(contourCandidates(paperMask, CandidateSource.PAPER_CONTOUR))
+                addAll(contourCandidates(fusedEdges, CandidateSource.EDGE_CONTOUR))
                 addAll(houghCandidates(supportedEdges))
             }.let { candidates ->
                 deduplicateCandidates(candidates, reducedGray.size())
@@ -214,11 +209,9 @@ internal class ScannerGeometryEngineV3 {
                     normalized = adaptiveGray,
                     gradient = gradient,
                     supportedEdges = supportedEdges,
-                    textMask = textMask,
-                    paperMask = paperMask,
-                    paperLikelihood = paperLikelihood,
                     cornerResponse = cornerResponse,
                     illumination = illumination,
+                    trackingFrame = trackingFrame,
                 )
             }.sortedByDescending(ProductionGeometryCandidate::score)
 
@@ -239,20 +232,32 @@ internal class ScannerGeometryEngineV3 {
                         normalized = adaptiveGray,
                         gradient = gradient,
                         supportedEdges = supportedEdges,
-                        textMask = textMask,
-                        paperMask = paperMask,
-                        paperLikelihood = paperLikelihood,
                         cornerResponse = cornerResponse,
                         illumination = illumination,
+                        trackingFrame = trackingFrame,
                     )
                     // A failed snap must not replace a polygon that passed all gates.
                     reassessed?.takeIf(ProductionGeometryCandidate::accepted) ?: candidate
                 }
             selected?.let { accepted ->
-                val width = max(1.0, reducedGray.cols() - 1.0)
-                val height = max(1.0, reducedGray.rows() - 1.0)
-                previousAcceptedCorners = accepted.corners.map { point ->
-                    Point(point.x / width, point.y / height)
+                previousAcceptedCorners = trackingCorners(
+                    accepted.corners, reducedGray.size(), trackingFrame,
+                )
+                missedDetections = 0
+            } ?: run {
+                missedDetections++
+                if (missedDetections >= 3) previousAcceptedCorners = null
+            }
+            // This is an output mask of the exact accepted polygon, never a proposal
+            // or a classification of pixels outside the document.
+            paperMask.create(reducedGray.size(), CvType.CV_8UC1)
+            paperMask.setTo(Scalar.all(0.0))
+            selected?.let { accepted ->
+                val polygon = MatOfPoint(*accepted.corners.toTypedArray())
+                try {
+                    Imgproc.fillConvexPoly(paperMask, polygon, Scalar.all(255.0), Imgproc.LINE_8)
+                } finally {
+                    polygon.release()
                 }
             }
             val debugArtifacts = if (collectDebugArtifacts) {
@@ -270,8 +275,7 @@ internal class ScannerGeometryEngineV3 {
             }
             val measurement = (selected ?: assessed.firstOrNull())?.confidences
                 ?: GeometryConfidences()
-            val reasons = (measurement.failureReasons +
-                if (selected == null) segmentationReasons else emptyList()).distinct()
+            val reasons = measurement.failureReasons
             ProductionGeometryAnalysis(
                 selected = selected,
                 candidates = assessed.take(MAXIMUM_DIAGNOSTIC_CANDIDATES),
@@ -286,10 +290,7 @@ internal class ScannerGeometryEngineV3 {
             supportKernel.release()
             closeKernel.release()
             cornerResponse.release()
-            paperLikelihood.release()
-            paperBoundary.release()
             paperMask.release()
-            textMask.release()
             supportedEdges.release()
             fusedEdges.release()
             sobelEdges.release()
@@ -421,309 +422,6 @@ internal class ScannerGeometryEngineV3 {
         }
     }
 
-    private fun createTextMask(gray: Mat, destination: Mat) {
-        val blockSize = ((min(gray.cols(), gray.rows()) / TEXT_WINDOW_DIVISOR)
-            .coerceIn(MINIMUM_TEXT_WINDOW, MAXIMUM_TEXT_WINDOW)) or 1
-        val closeKernel = Imgproc.getStructuringElement(
-            Imgproc.MORPH_CROSS,
-            Size(TEXT_CLOSE_KERNEL, TEXT_CLOSE_KERNEL),
-        )
-        try {
-            Imgproc.adaptiveThreshold(
-                gray,
-                destination,
-                255.0,
-                Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
-                Imgproc.THRESH_BINARY_INV,
-                blockSize,
-                TEXT_ADAPTIVE_BIAS,
-            )
-            Imgproc.morphologyEx(
-                destination,
-                destination,
-                Imgproc.MORPH_CLOSE,
-                closeKernel,
-            )
-        } finally {
-            closeKernel.release()
-        }
-    }
-
-    private fun createPaperMask(
-        gray: Mat,
-        normalized: Mat,
-        color: Mat?,
-        edges: Mat,
-        likelihood: Mat,
-        destination: Mat,
-    ): List<String> {
-        val hsv = Mat()
-        val lab = Mat()
-        val adaptive = Mat()
-        val barriers = Mat()
-        val grown = Mat()
-        val outside = Mat()
-        val inverse = Mat()
-        val kernel = Imgproc.getStructuringElement(
-            Imgproc.MORPH_ELLIPSE,
-            Size(5.0, 5.0),
-        )
-        return try {
-            if (color != null) {
-                Imgproc.cvtColor(color, hsv, Imgproc.COLOR_BGR2HSV)
-                Imgproc.cvtColor(color, lab, Imgproc.COLOR_BGR2Lab)
-            }
-            val window = ((min(gray.cols(), gray.rows()) / 7).coerceIn(51, 151)) or 1
-            Imgproc.adaptiveThreshold(
-                normalized,
-                adaptive,
-                255.0,
-                Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
-                Imgproc.THRESH_BINARY,
-                window,
-                7.0,
-            )
-            // Close only small gaps in observed edges. These barriers never become
-            // validation evidence, nor may reconstruction cross them.
-            Imgproc.morphologyEx(edges, barriers, Imgproc.MORPH_CLOSE, kernel)
-            val count = gray.rows() * gray.cols()
-            val grayBytes = ByteArray(count).also { gray.get(0, 0, it) }
-            val normalBytes = ByteArray(count).also { normalized.get(0, 0, it) }
-            val adaptiveBytes = ByteArray(count).also { adaptive.get(0, 0, it) }
-            val edgeBytes = ByteArray(count).also { barriers.get(0, 0, it) }
-            val hsvBytes = if (color == null) null else ByteArray(count * 3).also {
-                hsv.get(0, 0, it)
-            }
-            val labBytes = if (color == null) null else ByteArray(count * 3).also {
-                lab.get(0, 0, it)
-            }
-            val probabilities = ByteArray(count)
-            val allowed = ByteArray(count)
-            val seeds = ByteArray(count)
-            for (index in 0 until count) {
-                val brightness = ((unsigned(grayBytes[index]) - 35.0) / 170.0)
-                    .coerceIn(0.0, 1.0)
-                val localWhite = ((unsigned(normalBytes[index]) - 160.0) / 76.0)
-                    .coerceIn(0.0, 1.0)
-                val adaptiveWhite = if (adaptiveBytes[index] != 0.toByte()) 1.0 else 0.0
-                val appearance = if (hsvBytes != null && labBytes != null) {
-                    val offset = index * 3
-                    val saturation = unsigned(hsvBytes[offset + 1])
-                    val value = unsigned(hsvBytes[offset + 2])
-                    val lightness = unsigned(labBytes[offset])
-                    val chroma = hypot(
-                        unsigned(labBytes[offset + 1]) - 128.0,
-                        unsigned(labBytes[offset + 2]) - 128.0,
-                    )
-                    val hsvPaper = (1.0 - saturation / 110.0).coerceIn(0.0, 1.0) *
-                        ((value - 35.0) / 170.0).coerceIn(0.0, 1.0)
-                    val labPaper = (1.0 - chroma / 48.0).coerceIn(0.0, 1.0) *
-                        ((lightness - 40.0) / 160.0).coerceIn(0.0, 1.0)
-                    // Agreement suppresses bright, saturated desks without assuming a hue.
-                    sqrt(hsvPaper * labPaper)
-                } else {
-                    brightness // Live luminance frames have no color channels.
-                }
-                val probability = 0.65 * appearance + 0.25 * localWhite +
-                    0.10 * adaptiveWhite
-                probabilities[index] = (probability * 255.0).roundToInt().toByte()
-                if (probability >= PAPER_GROWTH_LIKELIHOOD && edgeBytes[index] == 0.toByte()) {
-                    allowed[index] = 255.toByte()
-                    if (probability >= PAPER_SEED_LIKELIHOOD && adaptiveWhite > 0.0) {
-                        seeds[index] = 255.toByte()
-                    }
-                }
-            }
-            likelihood.create(gray.size(), CvType.CV_8UC1)
-            likelihood.put(0, 0, probabilities)
-            // Geodesic dilation to convergence (4-connected queue), not a fixed
-            // number of close/open operations. Every grown pixel is mask-constrained.
-            val reconstructed = reconstruct(seeds, allowed, gray.cols(), gray.rows())
-            val borderConnected = reconstruct(
-                borderSeeds(reconstructed, gray.cols(), gray.rows()),
-                reconstructed, gray.cols(), gray.rows(),
-            )
-            var removed = 0
-            for (index in 0 until count) {
-                if (borderConnected[index] != 0.toByte()) {
-                    reconstructed[index] = 0
-                    removed++
-                }
-            }
-            grown.create(gray.size(), CvType.CV_8UC1)
-            grown.put(0, 0, reconstructed)
-            // Flood the complement from all four image borders to fill enclosed
-            // text/glare holes, without filling exterior background gaps.
-            Core.bitwise_not(grown, inverse)
-            val inverseBytes = ByteArray(count).also { inverse.get(0, 0, it) }
-            val exterior = reconstruct(
-                borderSeeds(inverseBytes, gray.cols(), gray.rows()),
-                inverseBytes, gray.cols(), gray.rows(),
-            )
-            outside.create(gray.size(), CvType.CV_8UC1)
-            outside.put(0, 0, exterior)
-            Core.bitwise_not(outside, grown)
-            retainPageSizedComponents(grown, destination)
-            if (Core.countNonZero(destination) > 0) emptyList() else buildList {
-                if (removed > count * 0.20) add("Background merged")
-                if (removed > 0) add("Border touching")
-                if (Core.countNonZero(edges) < count * 0.002) add("Blank page region")
-                val mean = grayBytes.sumOf { unsigned(it).toDouble() } / count
-                val variance = grayBytes.sumOf {
-                    val difference = unsigned(it) - mean
-                    difference * difference
-                } / count
-                if (sqrt(variance) < 12.0) add("Low contrast")
-            }
-        } finally {
-            kernel.release()
-            inverse.release()
-            outside.release()
-            grown.release()
-            barriers.release()
-            adaptive.release()
-            lab.release()
-            hsv.release()
-        }
-    }
-
-    private fun unsigned(value: Byte): Int = value.toInt() and 255
-
-    private fun borderSeeds(mask: ByteArray, width: Int, height: Int): ByteArray {
-        val seeds = ByteArray(mask.size)
-        for (x in 0 until width) {
-            seeds[x] = mask[x]
-            val bottom = (height - 1) * width + x
-            seeds[bottom] = mask[bottom]
-        }
-        for (y in 0 until height) {
-            val left = y * width
-            seeds[left] = mask[left]
-            seeds[left + width - 1] = mask[left + width - 1]
-        }
-        return seeds
-    }
-
-    private fun reconstruct(
-        seeds: ByteArray, mask: ByteArray, width: Int, height: Int,
-    ): ByteArray {
-        val result = ByteArray(width * height)
-        val queue = IntArray(result.size)
-        var head = 0
-        var tail = 0
-        fun enqueue(index: Int) {
-            if (mask[index] != 0.toByte() && result[index] == 0.toByte()) {
-                result[index] = 255.toByte()
-                queue[tail++] = index
-            }
-        }
-        for (index in seeds.indices) if (seeds[index] != 0.toByte()) enqueue(index)
-        while (head < tail) {
-            val index = queue[head++]
-            val x = index % width
-            if (x > 0) enqueue(index - 1)
-            if (x + 1 < width) enqueue(index + 1)
-            if (index >= width) enqueue(index - width)
-            if (index + width < result.size) enqueue(index + width)
-        }
-        return result
-    }
-
-    private fun retainPageSizedComponents(source: Mat, destination: Mat) {
-        val input = source.clone()
-        val labels = Mat()
-        val stats = Mat()
-        val centroids = Mat()
-        val component = Mat()
-        val contourInput = Mat()
-        val hierarchy = Mat()
-        try {
-            val componentCount = Imgproc.connectedComponentsWithStats(
-                input,
-                labels,
-                stats,
-                centroids,
-                8,
-                CvType.CV_32S,
-            )
-            destination.create(input.rows(), input.cols(), CvType.CV_8UC1)
-            destination.setTo(Scalar.all(0.0))
-            val imageArea = input.cols().toDouble() * input.rows()
-            // Keep one page component; do not union separate bright surfaces.
-            val orderedLabels = (1 until componentCount).sortedByDescending { label ->
-                stat(stats, label, Imgproc.CC_STAT_AREA)
-            }
-            for (label in orderedLabels) {
-                val x = stat(stats, label, Imgproc.CC_STAT_LEFT)
-                val y = stat(stats, label, Imgproc.CC_STAT_TOP)
-                val width = stat(stats, label, Imgproc.CC_STAT_WIDTH)
-                val height = stat(stats, label, Imgproc.CC_STAT_HEIGHT)
-                val componentPixels = stat(stats, label, Imgproc.CC_STAT_AREA)
-                val boundingAreaRatio = width.toDouble() * height / imageArea
-                val componentAreaRatio = componentPixels / imageArea
-                if (
-                    componentAreaRatio < MINIMUM_CANDIDATE_AREA_RATIO ||
-                    boundingAreaRatio < MINIMUM_CANDIDATE_AREA_RATIO ||
-                    touchesFrameBounds(x, y, width, height, input.size())
-                ) {
-                    continue
-                }
-
-                Core.compare(labels, Scalar.all(label.toDouble()), component, Core.CMP_EQ)
-                component.copyTo(contourInput)
-                val contours = mutableListOf<MatOfPoint>()
-                try {
-                    Imgproc.findContours(
-                        contourInput,
-                        contours,
-                        hierarchy,
-                        Imgproc.RETR_EXTERNAL,
-                        Imgproc.CHAIN_APPROX_SIMPLE,
-                    )
-                    val largest = contours.maxByOrNull { contour ->
-                        abs(Imgproc.contourArea(contour))
-                    }
-                    if (largest != null) {
-                        val hullIndices = MatOfInt()
-                        try {
-                            Imgproc.convexHull(largest, hullIndices)
-                            val contourPoints = largest.toArray()
-                            val hullPoints = hullIndices.toArray().map { index ->
-                                contourPoints[index]
-                            }
-                            if (hullPoints.size >= DOCUMENT_CORNER_COUNT) {
-                                val hull = MatOfPoint(*hullPoints.toTypedArray())
-                                try {
-                                    Imgproc.fillConvexPoly(
-                                        destination,
-                                        hull,
-                                        Scalar.all(255.0),
-                                        Imgproc.LINE_8,
-                                    )
-                                } finally {
-                                    hull.release()
-                                }
-                            }
-                        } finally {
-                            hullIndices.release()
-                        }
-                    }
-                } finally {
-                    contours.forEach(MatOfPoint::release)
-                }
-                if (Core.countNonZero(destination) > 0) break
-            }
-        } finally {
-            hierarchy.release()
-            contourInput.release()
-            component.release()
-            centroids.release()
-            stats.release()
-            labels.release()
-            input.release()
-        }
-    }
-
     private fun touchesFrameBounds(
         x: Int,
         y: Int,
@@ -753,10 +451,14 @@ internal class ScannerGeometryEngineV3 {
                 input,
                 contours,
                 hierarchy,
-                Imgproc.RETR_EXTERNAL,
+                Imgproc.RETR_LIST,
                 Imgproc.CHAIN_APPROX_SIMPLE,
             )
-            contours.flatMap { contour -> proposalsFromContour(contour, source) }
+            contours.filter { contour ->
+                val bounds = Imgproc.boundingRect(contour)
+                !touchesFrameBounds(bounds.x, bounds.y, bounds.width, bounds.height, mask.size()) &&
+                    abs(Imgproc.contourArea(contour)) >= mask.total() * MINIMUM_CANDIDATE_AREA_RATIO
+            }.flatMap { contour -> proposalsFromContour(contour, source) }
         } finally {
             contours.forEach(Mat::release)
             hierarchy.release()
@@ -1017,11 +719,9 @@ internal class ScannerGeometryEngineV3 {
         normalized: Mat,
         gradient: Mat,
         supportedEdges: Mat,
-        textMask: Mat,
-        paperMask: Mat,
-        paperLikelihood: Mat,
         cornerResponse: Mat,
         illumination: Mat,
+        trackingFrame: GeometryTrackingFrame?,
     ): ProductionGeometryCandidate? {
         val corners = orderedCorners(proposal.corners) ?: return null
         if (!isConvex(corners)) return null
@@ -1041,33 +741,25 @@ internal class ScannerGeometryEngineV3 {
         val center = polygonCenter(corners)
         val border = borderEvidence(
             corners,
-            center,
-            normalized,
             gradient,
             supportedEdges,
         )
         val coreCorners = scaleCorners(corners, center, CORE_POLYGON_SCALE, normalized.size())
         val innerMask = polygonMask(coreCorners, normalized.size())
-        val outerMask = outerRingMask(corners, center, normalized.size())
-        val textInside = maskedDensity(textMask, innerMask)
-        val textOutside = maskedDensity(textMask, outerMask)
-        val paperCoverage = maskedDensity(paperMask, innerMask)
-        val paperUniformity = luminanceUniformity(normalized, innerMask)
-        val paperConfidence = Core.mean(paperLikelihood, innerMask).`val`[0] / 255.0
         val illuminationMean = MatOfDouble()
         val illuminationDeviation = MatOfDouble()
-        val shadowDetected = try {
+        val surfaceConsistency = try {
+            // Use only the inset document surface. Relative variation supports both
+            // light and dark documents, without sampling or identifying the surroundings.
             Core.meanStdDev(illumination, illuminationMean, illuminationDeviation, innerMask)
-            (illuminationDeviation.toArray().firstOrNull() ?: 0.0) > 24.0
+            val mean = illuminationMean.toArray().firstOrNull() ?: 0.0
+            val deviation = illuminationDeviation.toArray().firstOrNull() ?: 0.0
+            (1.0 - deviation / max(16.0, mean)).coerceIn(0.0, 1.0)
         } finally {
             illuminationDeviation.release()
             illuminationMean.release()
+            innerMask.release()
         }
-        val marginQuietness = (
-            1.0 - (textOutside / max(textInside, MINIMUM_DENSITY_DENOMINATOR))
-            ).coerceIn(0.0, 1.0)
-        innerMask.release()
-        outerMask.release()
 
         val aspectScore = aspectRatioScore(corners)
         val cornerScore = cornerAngleScore(corners)
@@ -1076,47 +768,39 @@ internal class ScannerGeometryEngineV3 {
             (cornerScore * FOUR_CORNER_ANGLE_WEIGHT) +
                 (border.minimumCornerSupport * FOUR_CORNER_EDGE_WEIGHT)
             ).coerceIn(0.0, 1.0)
-        val paperProbability = (
-            (paperCoverage * PAPER_COVERAGE_WEIGHT) +
-                (paperUniformity * PAPER_UNIFORMITY_WEIGHT) +
-                (border.paperPolarity * PAPER_BOUNDARY_WEIGHT)
-            ).coerceIn(0.0, 1.0)
         val contourCompleteness = (
             (border.averageCoverage * 0.45) +
                 (border.minimumCoverage * 0.35) +
                 (border.cornerSupport * 0.20)
             ).coerceIn(0.0, 1.0)
         val borderContinuity = border.averageContinuity
-        val edgeStrength = (
-            (border.averageStrength * 0.58) +
-                (border.paperPolarity * 0.42)
-            ).coerceIn(0.0, 1.0)
+        val edgeStrength = border.averageStrength
 
-        val temporalStability = temporalStability(corners, normalized.size())
+        val temporalStability = temporalStability(corners, normalized.size(), trackingFrame)
         val cornerMeasurements = corners.map { point ->
             (localMaximum(cornerResponse, point.x, point.y, CORNER_SUPPORT_RADIUS) /
                 CORNER_EIGENVALUE_REFERENCE).coerceIn(0.0, 1.0)
         }
         val cornerConfidence = sqrt(cornerMeasurements.min() * cornerMeasurements.average())
-        val geometryConfidence = (rectangularity * 0.65 + cornerScore * 0.20 +
-            proposal.convexity * 0.15).coerceIn(0.0, 1.0)
+        val geometryConfidence = (rectangularity * 0.50 + cornerScore * 0.15 +
+            proposal.convexity * 0.15 + aspectScore * 0.10 +
+            sqrt(areaRatio) * 0.10).coerceIn(0.0, 1.0)
         val perspectiveConfidence = perspectiveConfidence(corners, normalized.size())
         val edgeConfidence = sqrt(border.minimumCoverage * border.averageContinuity)
         val failureReasons = buildList {
             if (border.topCoverage < 0.45) add("Weak top edge")
             if (border.averageStrength < 0.10) add("Low contrast")
-            if (textInside < 0.0012) add("Blank page region")
-            if (shadowDetected) add("Shadow detected")
+            if (surfaceConsistency < 0.45) add("Inconsistent document surface")
             if (cornerConfidence < 0.45) add("Low corner confidence")
             if (perspectiveConfidence < 0.40) add("Unstable perspective")
+            if (border.minimumContinuity < MINIMUM_SIDE_CONTINUITY) add("Discontinuous page edge")
         }
-        val areaScore = sqrt(areaRatio).coerceIn(0.0, 1.0)
+        // Every term measures the candidate document; there is no background class,
+        // surrounding-color penalty, white-paper gate or text-block score.
         val score = (
-            (areaScore * AREA_SCORE_WEIGHT) +
-                (rectangularity * RECTANGULARITY_SCORE_WEIGHT) +
-                (proposal.convexity * CONVEXITY_SCORE_WEIGHT) +
-                (aspectScore * ASPECT_SCORE_WEIGHT) +
-                (fourCornerConfidence * FOUR_CORNER_SCORE_WEIGHT)
+            geometryConfidence * 0.25 + cornerConfidence * 0.15 +
+                edgeConfidence * 0.25 + perspectiveConfidence * 0.15 +
+                surfaceConsistency * 0.10 + temporalStability * 0.10
             ).coerceIn(0.0, 1.0)
 
         val rejectionReason = when {
@@ -1128,8 +812,11 @@ internal class ScannerGeometryEngineV3 {
                 "incomplete_page_border"
             borderContinuity < MINIMUM_BORDER_CONTINUITY ->
                 "discontinuous_page_border"
+            border.minimumContinuity < MINIMUM_SIDE_CONTINUITY -> "discontinuous_page_side"
             edgeStrength < MINIMUM_EDGE_STRENGTH -> "weak_page_boundary"
-            paperProbability < MINIMUM_PAPER_PROBABILITY -> "low_paper_probability"
+            cornerConfidence < MINIMUM_MEASURED_CORNER_CONFIDENCE -> "weak_page_corners"
+            perspectiveConfidence < MINIMUM_PERSPECTIVE_CONFIDENCE -> "unstable_perspective"
+            surfaceConsistency < MINIMUM_SURFACE_CONSISTENCY -> "inconsistent_document_surface"
             score < AUTOMATIC_ACCEPTANCE_CONFIDENCE -> "below_acceptance_confidence"
             else -> null
         }
@@ -1137,7 +824,7 @@ internal class ScannerGeometryEngineV3 {
             corners = corners,
             score = score,
             edgeStrength = edgeStrength,
-            textDensity = textInside,
+            textDensity = 0.0, // Retained channel field; text is not detection evidence.
             contourCompleteness = contourCompleteness,
             aspectRatioScore = aspectScore,
             cornerAngleScore = cornerScore,
@@ -1145,14 +832,14 @@ internal class ScannerGeometryEngineV3 {
             rectangularity = rectangularity,
             convexity = proposal.convexity,
             borderContinuity = borderContinuity,
-            paperProbability = paperProbability,
-            marginQuietness = marginQuietness,
+            paperProbability = surfaceConsistency, // Legacy name for document surface confidence.
+            marginQuietness = 0.0, // Surrounding margins are no longer analyzed.
             temporalStability = temporalStability,
             areaRatio = areaRatio,
             accepted = rejectionReason == null,
             rejectionReason = rejectionReason,
             confidences = GeometryConfidences(
-                paper = paperConfidence,
+                paper = surfaceConsistency,
                 geometry = geometryConfidence,
                 corner = cornerConfidence,
                 perspective = perspectiveConfidence,
@@ -1197,22 +884,43 @@ internal class ScannerGeometryEngineV3 {
         }
     }
 
-    private fun temporalStability(corners: List<Point>, imageSize: Size): Double {
-        val previous = previousAcceptedCorners ?: return TEMPORAL_NEUTRAL_SCORE
-        if (previous.size != DOCUMENT_CORNER_COUNT) return TEMPORAL_NEUTRAL_SCORE
+    private fun trackingCorners(
+        corners: List<Point>, imageSize: Size, frame: GeometryTrackingFrame?,
+    ): List<Point> {
         val width = max(1.0, imageSize.width - 1.0)
         val height = max(1.0, imageSize.height - 1.0)
-        val normalized = corners.map { point -> Point(point.x / width, point.y / height) }
-        val meanDistance = normalized.indices.map { index ->
-            distance(normalized[index], previous[index])
-        }.average()
+        val region = frame?.region
+        return corners.map { point ->
+            if (frame == null || region == null) {
+                Point(point.x / width, point.y / height)
+            } else {
+                Point(
+                    (region.x + point.x / width * max(1.0, region.width - 1.0)) /
+                        max(1.0, frame.size.width - 1.0),
+                    (region.y + point.y / height * max(1.0, region.height - 1.0)) /
+                        max(1.0, frame.size.height - 1.0),
+                )
+            }
+        }
+    }
+
+    private fun temporalStability(
+        corners: List<Point>, imageSize: Size, frame: GeometryTrackingFrame?,
+    ): Double {
+        val previous = previousAcceptedCorners ?: return TEMPORAL_NEUTRAL_SCORE
+        if (previous.size != DOCUMENT_CORNER_COUNT) return TEMPORAL_NEUTRAL_SCORE
+        val normalized = trackingCorners(corners, imageSize, frame)
+        // Cyclic correspondence avoids apparent corner jumps around 45-degree turns.
+        val meanDistance = normalized.indices.minOf { offset ->
+            normalized.indices.map { index ->
+                distance(normalized[index], previous[(index + offset) % previous.size])
+            }.average()
+        }
         return (1.0 - (meanDistance / TEMPORAL_LOCK_DISTANCE)).coerceIn(0.0, 1.0)
     }
 
     private fun borderEvidence(
         corners: List<Point>,
-        center: Point,
-        normalized: Mat,
         gradient: Mat,
         supportedEdges: Mat,
     ): BorderMetrics {
@@ -1220,8 +928,6 @@ internal class ScannerGeometryEngineV3 {
             sideEvidence(
                 start = corners[index],
                 end = corners[(index + 1) % corners.size],
-                center = center,
-                normalized = normalized,
                 gradient = gradient,
                 supportedEdges = supportedEdges,
             )
@@ -1237,7 +943,7 @@ internal class ScannerGeometryEngineV3 {
             averageCoverage = sides.map(SideEvidence::coverage).average(),
             minimumCoverage = sides.minOf(SideEvidence::coverage),
             averageContinuity = sides.map(SideEvidence::continuity).average(),
-            paperPolarity = sides.map(SideEvidence::paperPolarity).average(),
+            minimumContinuity = sides.minOf(SideEvidence::continuity),
             cornerSupport = cornerSupport.average(),
             minimumCornerSupport = cornerSupport.minOrNull() ?: 0.0,
         )
@@ -1261,30 +967,16 @@ internal class ScannerGeometryEngineV3 {
     private fun sideEvidence(
         start: Point,
         end: Point,
-        center: Point,
-        normalized: Mat,
         gradient: Mat,
         supportedEdges: Mat,
     ): SideEvidence {
         val length = distance(start, end).coerceAtLeast(1.0)
         val samples = (length / BORDER_SAMPLE_SPACING).toInt()
             .coerceIn(MINIMUM_BORDER_SAMPLES, MAXIMUM_BORDER_SAMPLES)
-        val midpoint = Point((start.x + end.x) / 2.0, (start.y + end.y) / 2.0)
-        var normalX = -(end.y - start.y) / length
-        var normalY = (end.x - start.x) / length
-        if (
-            (normalX * (midpoint.x - center.x)) +
-            (normalY * (midpoint.y - center.y)) < 0.0
-        ) {
-            normalX = -normalX
-            normalY = -normalY
-        }
         var totalStrength = 0.0
         var supported = 0
         var currentRun = 0
         var longestRun = 0
-        var polarity = 0.0
-        var polaritySamples = 0
         for (sample in 0 until samples) {
             val progress = BORDER_SAMPLE_MARGIN +
                 ((1.0 - (BORDER_SAMPLE_MARGIN * 2.0)) *
@@ -1306,28 +998,11 @@ internal class ScannerGeometryEngineV3 {
             } else {
                 currentRun = 0
             }
-            val inside = sampleValue(
-                normalized,
-                x - (normalX * POLARITY_SAMPLE_DISTANCE),
-                y - (normalY * POLARITY_SAMPLE_DISTANCE),
-            )
-            val outside = sampleValue(
-                normalized,
-                x + (normalX * POLARITY_SAMPLE_DISTANCE),
-                y + (normalY * POLARITY_SAMPLE_DISTANCE),
-            )
-            if (inside != null && outside != null) {
-                polarity += abs(inside - outside) / 255.0
-                polaritySamples += 1
-            }
         }
         return SideEvidence(
             strength = totalStrength / samples,
             coverage = supported.toDouble() / samples,
             continuity = longestRun.toDouble() / samples,
-            paperPolarity = if (polaritySamples == 0) 0.0 else {
-                (polarity / polaritySamples * POLARITY_GAIN).coerceIn(0.0, 1.0)
-            },
         )
     }
 
@@ -1412,15 +1087,12 @@ internal class ScannerGeometryEngineV3 {
             val evidence = sideEvidence(
                 shiftedStart,
                 shiftedEnd,
-                center,
-                gray,
                 gradient,
                 supportedEdges,
             )
             (evidence.strength * 0.35) +
-                (evidence.coverage * 0.25) +
-                (evidence.continuity * 0.25) +
-                (evidence.paperPolarity * 0.15) -
+                (evidence.coverage * 0.30) +
+                (evidence.continuity * 0.35) -
                 ((abs(offset).toDouble() / searchRadius) * REFINEMENT_DISTANCE_PENALTY)
         }
         val bestIndex = scores.indices.maxBy { index -> scores[index] }
@@ -1519,7 +1191,8 @@ internal class ScannerGeometryEngineV3 {
                 }
             }
         }
-        return accepted.take(MAXIMUM_GEOMETRY_CANDIDATES)
+        return accepted.sortedByDescending { polygonArea(it.corners) }
+            .take(MAXIMUM_GEOMETRY_CANDIDATES)
     }
 
     private fun touchesFrameBounds(corners: List<Point>, imageSize: Size): Boolean {
@@ -1549,6 +1222,7 @@ internal class ScannerGeometryEngineV3 {
 
     private fun orderedCorners(points: List<Point>): List<Point>? {
         if (points.size != DOCUMENT_CORNER_COUNT) return null
+        if (points.any { !it.x.isFinite() || !it.y.isFinite() }) return null
         if (points.toSet().size != DOCUMENT_CORNER_COUNT) return null
         val center = polygonCenter(points)
         val angular = points.sortedBy { point ->
@@ -1881,7 +1555,6 @@ internal class ScannerGeometryEngineV3 {
         val strength: Double,
         val coverage: Double,
         val continuity: Double,
-        val paperPolarity: Double,
     )
 
     private data class BorderMetrics(
@@ -1890,14 +1563,16 @@ internal class ScannerGeometryEngineV3 {
         val averageCoverage: Double,
         val minimumCoverage: Double,
         val averageContinuity: Double,
-        val paperPolarity: Double,
+        val minimumContinuity: Double,
         val cornerSupport: Double,
         val minimumCornerSupport: Double,
     )
 
     private companion object {
-        const val PAPER_SEED_LIKELIHOOD = 0.72
-        const val PAPER_GROWTH_LIKELIHOOD = 0.46
+        const val MINIMUM_MEASURED_CORNER_CONFIDENCE = 0.08
+        const val MINIMUM_PERSPECTIVE_CONFIDENCE = 0.40
+        const val MINIMUM_SURFACE_CONSISTENCY = 0.20
+        const val MINIMUM_SIDE_CONTINUITY = 0.30
         const val CORNER_EIGENVALUE_REFERENCE = 0.02
         const val MAXIMUM_ANALYSIS_DIMENSION = 960
         const val DENOISE_KERNEL = 3
@@ -1981,9 +1656,9 @@ internal class ScannerGeometryEngineV3 {
         const val MINIMUM_RECTANGULARITY = 0.72
         const val MINIMUM_CORNER_ANGLE_SCORE = 0.48
         const val MINIMUM_CONVEXITY = 0.70
-        const val MINIMUM_SIDE_EDGE_COVERAGE = 0.20
-        const val MINIMUM_BORDER_CONTINUITY = 0.18
-        const val MINIMUM_EDGE_STRENGTH = 0.15
+        const val MINIMUM_SIDE_EDGE_COVERAGE = 0.40
+        const val MINIMUM_BORDER_CONTINUITY = 0.45
+        const val MINIMUM_EDGE_STRENGTH = 0.08
         const val MINIMUM_PAPER_PROBABILITY = 0.28
         const val MINIMUM_TEXT_SUBSTITUTE_SCORE = 0.64
         const val MINIMUM_INFORMATION_DENSITY = 0.0012

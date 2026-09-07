@@ -84,7 +84,11 @@ internal class DocumentVisionProcessor {
         }
         val analysis = analysisRegion?.let(matchingPreview::submat) ?: matchingPreview
         return try {
-            val candidate = detectDocument(analysis).selected?.let { detected ->
+            val candidate = detectDocument(
+                analysis,
+                temporalContext = "$width:$height:$rotationDegrees:$mirrored",
+                trackingFrame = GeometryTrackingFrame(matchingPreview.size(), analysisRegion),
+            ).selected?.let { detected ->
                 if (analysisRegion == null) {
                     detected
                 } else {
@@ -1401,12 +1405,16 @@ internal class DocumentVisionProcessor {
         tuning: DocumentDetectionTuning = PRODUCTION_DETECTION_TUNING,
         color: Mat? = null,
         collectDiagnostics: Boolean = false,
+        temporalContext: String? = null,
+        trackingFrame: GeometryTrackingFrame? = null,
     ): DetectionAnalysis {
         val result = geometryDetector.detect(
             gray,
             color,
             tuning,
             collectDebugArtifacts = collectDiagnostics,
+            temporalContext = temporalContext,
+            trackingFrame = trackingFrame,
         )
         val width = max(1.0, result.imageSize.width - 1.0)
         val height = max(1.0, result.imageSize.height - 1.0)
