@@ -91,7 +91,7 @@ internal data class GeometryDebugArtifacts(
 }
 
 /**
- * Document-only geometry detector. Proposals come from observed image edges;
+ * Document-only geometry detector. Proposals come only from the segmentation mask;
  * acceptance uses the quadrilateral, its boundary, corners and interior surface.
  */
 internal class ScannerGeometryEngineV3 {
@@ -196,12 +196,11 @@ internal class ScannerGeometryEngineV3 {
 
             Imgproc.cornerMinEigenVal(adaptiveGray, cornerResponse, 3, 3)
 
-            val proposals = buildList {
-                addAll(contourCandidates(fusedEdges, CandidateSource.EDGE_CONTOUR))
-                addAll(houghCandidates(supportedEdges))
-            }.let { candidates ->
-                deduplicateCandidates(candidates, reducedGray.size())
-            }
+            segmentPageObject(normalized, reducedColor, supportedEdges, paperMask)
+            val proposals = deduplicateCandidates(
+                contourCandidates(paperMask, CandidateSource.PAPER_CONTOUR),
+                reducedGray.size(),
+            )
 
             val assessed = proposals.mapNotNull { proposal ->
                 assess(
@@ -247,18 +246,6 @@ internal class ScannerGeometryEngineV3 {
             } ?: run {
                 missedDetections++
                 if (missedDetections >= 3) previousAcceptedCorners = null
-            }
-            // This is an output mask of the exact accepted polygon, never a proposal
-            // or a classification of pixels outside the document.
-            paperMask.create(reducedGray.size(), CvType.CV_8UC1)
-            paperMask.setTo(Scalar.all(0.0))
-            selected?.let { accepted ->
-                val polygon = MatOfPoint(*accepted.corners.toTypedArray())
-                try {
-                    Imgproc.fillConvexPoly(paperMask, polygon, Scalar.all(255.0), Imgproc.LINE_8)
-                } finally {
-                    polygon.release()
-                }
             }
             val debugArtifacts = if (collectDebugArtifacts) {
                 createDebugArtifacts(
@@ -306,6 +293,182 @@ internal class ScannerGeometryEngineV3 {
             denoised.release()
             if (reducedColor != null && reducedColor !== color) reducedColor.release()
             if (reducedGray !== gray) reducedGray.release()
+        }
+    }
+
+    /** Segment enclosed surfaces from cue agreement, without assigning surface classes. */
+    private fun segmentPageObject(
+        normalized: Mat,
+        color: Mat?,
+        edgeSupport: Mat,
+        destination: Mat,
+    ) {
+        val owned = mutableListOf<Mat>()
+        fun mat(): Mat = Mat().also(owned::add)
+        val localMean = mat()
+        val adaptiveBrightness = mat()
+        val texture = mat()
+        val detail = mat()
+        val response = mat()
+        val barriers = mat()
+        val interiors = mat()
+        val labels = mat()
+        val stats = mat()
+        val centroids = mat()
+        val component = mat()
+        val contourInput = mat()
+        val hierarchy = mat()
+        val kernel = Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(3.0, 3.0))
+        try {
+            val pixelCount = normalized.rows() * normalized.cols()
+            val cues = mutableListOf<ByteArray>()
+            fun addCue(cue: Mat) {
+                Imgproc.dilate(cue, response, kernel)
+                cues.add(ByteArray(pixelCount).also { response.get(0, 0, it) })
+            }
+            addCue(edgeSupport)
+            segmentationGradient(normalized, response)
+            addCue(response)
+
+            // Signed contrast relative to the local mean treats bright and dark
+            // surfaces symmetrically. No absolute brightness identifies a page.
+            val window = ((min(normalized.cols(), normalized.rows()) / 16).coerceIn(15, 61)) or 1
+            Imgproc.GaussianBlur(normalized, localMean, Size(window.toDouble(), window.toDouble()), 0.0)
+            Core.addWeighted(normalized, 0.5, localMean, -0.5, 128.0, adaptiveBrightness)
+            segmentationGradient(adaptiveBrightness, response)
+            addCue(response)
+
+            Imgproc.GaussianBlur(normalized, localMean, Size(5.0, 5.0), 0.0)
+            Core.absdiff(normalized, localMean, detail)
+            Imgproc.blur(detail, texture, Size(9.0, 9.0))
+            segmentationGradient(texture, response)
+            addCue(response)
+
+            if (color != null) {
+                val hsv = mat()
+                val lab = mat()
+                val channel = mat()
+                val group = mat()
+                val channelResponse = mat()
+                Imgproc.cvtColor(color, hsv, Imgproc.COLOR_BGR2HSV)
+                Imgproc.cvtColor(color, lab, Imgproc.COLOR_BGR2Lab)
+                group.create(normalized.size(), CvType.CV_8UC1)
+                group.setTo(Scalar.all(0.0))
+                // Circular hue coordinates avoid a false boundary at the hue wrap.
+                // Saturation weighting removes undefined hue in neutral pixels.
+                val hsvBytes = ByteArray(pixelCount * 3).also { hsv.get(0, 0, it) }
+                for (axis in 0..1) {
+                    val circular = ByteArray(pixelCount)
+                    for (index in circular.indices) {
+                        val hue = (hsvBytes[index * 3].toInt() and 255) * Math.PI / 90.0
+                        val saturation = (hsvBytes[index * 3 + 1].toInt() and 255) / 255.0
+                        val coordinate = if (axis == 0) cos(hue) else sin(hue)
+                        circular[index] = (127.5 * (1.0 + saturation * coordinate)).roundToInt().toByte()
+                    }
+                    channel.create(normalized.size(), CvType.CV_8UC1)
+                    channel.put(0, 0, circular)
+                    segmentationGradient(channel, channelResponse)
+                    Core.bitwise_or(group, channelResponse, group)
+                }
+                for (index in 1..2) {
+                    Core.extractChannel(hsv, channel, index)
+                    segmentationGradient(channel, channelResponse)
+                    Core.bitwise_or(group, channelResponse, group)
+                }
+                addCue(group)
+                group.setTo(Scalar.all(0.0))
+                for (index in 0..2) {
+                    Core.extractChannel(lab, channel, index)
+                    segmentationGradient(channel, channelResponse)
+                    Core.bitwise_or(group, channelResponse, group)
+                }
+                addCue(group)
+            }
+
+            val boundaryBytes = ByteArray(pixelCount)
+            for (index in boundaryBytes.indices) {
+                val votes = cues.count { cue -> cue[index] != 0.toByte() }
+                if (votes >= 2) boundaryBytes[index] = 255.toByte()
+            }
+            barriers.create(normalized.size(), CvType.CV_8UC1)
+            barriers.put(0, 0, boundaryBytes)
+            Imgproc.morphologyEx(barriers, barriers, Imgproc.MORPH_CLOSE, kernel)
+            Core.bitwise_not(barriers, interiors)
+            val count = Imgproc.connectedComponentsWithStats(
+                interiors, labels, stats, centroids, 4, CvType.CV_32S,
+            )
+            destination.create(normalized.size(), CvType.CV_8UC1)
+            destination.setTo(Scalar.all(0.0))
+            val imageArea = pixelCount.toDouble()
+            var largestArea = 0.0
+            for (label in 1 until count) {
+                val x = stat(stats, label, Imgproc.CC_STAT_LEFT)
+                val y = stat(stats, label, Imgproc.CC_STAT_TOP)
+                val width = stat(stats, label, Imgproc.CC_STAT_WIDTH)
+                val height = stat(stats, label, Imgproc.CC_STAT_HEIGHT)
+                if (touchesFrameBounds(x, y, width, height, normalized.size())) continue
+                if (stat(stats, label, Imgproc.CC_STAT_AREA) / imageArea < MINIMUM_CANDIDATE_AREA_RATIO) continue
+                Core.compare(labels, Scalar.all(label.toDouble()), component, Core.CMP_EQ)
+                component.copyTo(contourInput)
+                val contours = mutableListOf<MatOfPoint>()
+                try {
+                    Imgproc.findContours(contourInput, contours, hierarchy, Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE)
+                    val contour = contours.maxByOrNull { abs(Imgproc.contourArea(it)) } ?: continue
+                    val hullIndices = MatOfInt()
+                    try {
+                        Imgproc.convexHull(contour, hullIndices)
+                        val points = contour.toArray()
+                        val hullPoints = hullIndices.toArray().map { points[it] }.toTypedArray()
+                        if (hullPoints.size < DOCUMENT_CORNER_COUNT) continue
+                        val hull = MatOfPoint(*hullPoints)
+                        val curve = MatOfPoint2f(*hullPoints)
+                        try {
+                            val area = abs(Imgproc.contourArea(contour))
+                            val hullArea = abs(Imgproc.contourArea(hull))
+                            val rectangle = Imgproc.minAreaRect(curve)
+                            val rectangleArea = rectangle.size.width * rectangle.size.height
+                            if (hullArea <= 0.0 || rectangleArea <= 0.0) continue
+                            if (area / hullArea < MINIMUM_CONVEXITY ||
+                                area / rectangleArea < MINIMUM_RECTANGULARITY || area <= largestArea) continue
+                            destination.setTo(Scalar.all(0.0))
+                            Imgproc.fillConvexPoly(destination, hull, Scalar.all(255.0), Imgproc.LINE_8)
+                            largestArea = area
+                        } finally {
+                            curve.release()
+                            hull.release()
+                        }
+                    } finally {
+                        hullIndices.release()
+                    }
+                } finally {
+                    contours.forEach(Mat::release)
+                }
+            }
+        } finally {
+            kernel.release()
+            owned.asReversed().forEach(Mat::release)
+        }
+    }
+
+    private fun segmentationGradient(source: Mat, destination: Mat) {
+        val dx = Mat()
+        val dy = Mat()
+        val absoluteX = Mat()
+        val absoluteY = Mat()
+        val magnitude = Mat()
+        try {
+            Imgproc.Sobel(source, dx, CvType.CV_16S, 1, 0, 3)
+            Imgproc.Sobel(source, dy, CvType.CV_16S, 0, 1, 3)
+            Core.convertScaleAbs(dx, absoluteX)
+            Core.convertScaleAbs(dy, absoluteY)
+            Core.addWeighted(absoluteX, 0.5, absoluteY, 0.5, 0.0, magnitude)
+            Imgproc.threshold(magnitude, destination, max(2.0, otsuLevel(magnitude)), 255.0, Imgproc.THRESH_BINARY)
+        } finally {
+            magnitude.release()
+            absoluteY.release()
+            absoluteX.release()
+            dy.release()
+            dx.release()
         }
     }
 
