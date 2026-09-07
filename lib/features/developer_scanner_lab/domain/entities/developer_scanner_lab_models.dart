@@ -163,6 +163,62 @@ final class DeveloperLabSource {
 }
 
 @immutable
+final class DeveloperGeometryConfidences {
+  const DeveloperGeometryConfidences({
+    this.paperConfidence = 0,
+    this.geometryConfidence = 0,
+    this.cornerConfidence = 0,
+    this.perspectiveConfidence = 0,
+    this.edgeConfidence = 0,
+    this.failureReasons = const <String>[],
+    this.subject = 'noCandidate',
+  });
+
+  // Native measurements are percentages, independently computed per stage.
+  final double paperConfidence;
+  final double geometryConfidence;
+  final double cornerConfidence;
+  final double perspectiveConfidence;
+  final double edgeConfidence;
+  final List<String> failureReasons;
+  final String subject;
+
+  factory DeveloperGeometryConfidences.fromMap(Map<Object?, Object?> values) {
+    double percentage(String key) {
+      final value = values[key];
+      if (value is! num || !value.isFinite || value < 0 || value > 100) {
+        throw FormatException('Invalid geometry measurement: $key');
+      }
+      return value.toDouble();
+    }
+
+    final reasons = values['failureReasons'];
+    if (reasons is! List<Object?> || reasons.any((value) => value is! String)) {
+      throw const FormatException('Invalid geometry failure reasons');
+    }
+    return DeveloperGeometryConfidences(
+      paperConfidence: percentage('paperConfidence'),
+      geometryConfidence: percentage('geometryConfidence'),
+      cornerConfidence: percentage('cornerConfidence'),
+      perspectiveConfidence: percentage('perspectiveConfidence'),
+      edgeConfidence: percentage('edgeConfidence'),
+      failureReasons: List<String>.unmodifiable(reasons.cast<String>()),
+      subject: values['confidenceSubject'] as String? ?? 'candidate',
+    );
+  }
+
+  Map<String, Object> toJson() => <String, Object>{
+    'paperConfidence': paperConfidence,
+    'geometryConfidence': geometryConfidence,
+    'cornerConfidence': cornerConfidence,
+    'perspectiveConfidence': perspectiveConfidence,
+    'edgeConfidence': edgeConfidence,
+    'failureReasons': failureReasons,
+    'confidenceSubject': subject,
+  };
+}
+
+@immutable
 final class DeveloperGeometryResult {
   const DeveloperGeometryResult({
     required this.corners,
@@ -175,6 +231,7 @@ final class DeveloperGeometryResult {
     required this.candidateContoursBytes,
     required this.winningPolygonBytes,
     required this.candidates,
+    this.confidences = const DeveloperGeometryConfidences(),
   });
 
   final DocumentCorners? corners;
@@ -187,6 +244,7 @@ final class DeveloperGeometryResult {
   final Uint8List candidateContoursBytes;
   final Uint8List winningPolygonBytes;
   final List<DeveloperGeometryCandidateDiagnostic> candidates;
+  final DeveloperGeometryConfidences confidences;
 }
 
 @immutable
@@ -204,6 +262,7 @@ final class DeveloperGeometryCandidateDiagnostic {
     required this.areaRatio,
     required this.fallback,
     required this.rejectionReason,
+    this.confidences = const DeveloperGeometryConfidences(),
   });
 
   final double score;
@@ -218,8 +277,10 @@ final class DeveloperGeometryCandidateDiagnostic {
   final double areaRatio;
   final bool fallback;
   final String rejectionReason;
+  final DeveloperGeometryConfidences confidences;
 
   Map<String, Object> toJson() => <String, Object>{
+    ...confidences.toJson(),
     'score': score,
     'textDensity': textDensity,
     'paperProbability': paperProbability,

@@ -18,6 +18,7 @@ final class DeveloperScannerLabState {
     this.source,
     this.corners,
     this.confidence = 0,
+    this.confidences = const DeveloperGeometryConfidences(),
     this.detectionTimeMs,
     this.edgeBytes,
     this.maskBytes,
@@ -56,6 +57,7 @@ final class DeveloperScannerLabState {
   final DeveloperLabFilter selectedFilter;
   final DocumentCorners? corners;
   final double confidence;
+  final DeveloperGeometryConfidences confidences;
   final double? detectionTimeMs;
   final Uint8List? edgeBytes;
   final Uint8List? maskBytes;
@@ -131,6 +133,7 @@ final class DeveloperScannerLabState {
     DeveloperLabFilter? selectedFilter,
     DocumentCorners? corners,
     double? confidence,
+    DeveloperGeometryConfidences? confidences,
     double? detectionTimeMs,
     Uint8List? edgeBytes,
     Uint8List? maskBytes,
@@ -150,6 +153,7 @@ final class DeveloperScannerLabState {
     String? failure,
     bool clearGeometry = false,
     bool clearCorners = false,
+    bool clearPerspective = false,
     bool clearOcr = false,
     bool clearExport = false,
     bool clearFailure = false,
@@ -163,6 +167,9 @@ final class DeveloperScannerLabState {
       enhancementTimesMs: enhancementTimesMs ?? this.enhancementTimesMs,
       selectedFilter: selectedFilter ?? this.selectedFilter,
       corners: clearGeometry || clearCorners ? null : corners ?? this.corners,
+      confidences: clearGeometry
+          ? const DeveloperGeometryConfidences()
+          : confidences ?? this.confidences,
       confidence: clearGeometry || clearCorners
           ? 0
           : confidence ?? this.confidence,
@@ -171,7 +178,7 @@ final class DeveloperScannerLabState {
           : detectionTimeMs ?? this.detectionTimeMs,
       edgeBytes: clearGeometry ? null : edgeBytes ?? this.edgeBytes,
       maskBytes: clearGeometry ? null : maskBytes ?? this.maskBytes,
-      perspectiveBytes: clearGeometry || clearCorners
+      perspectiveBytes: clearGeometry || clearCorners || clearPerspective
           ? null
           : perspectiveBytes ?? this.perspectiveBytes,
       illuminationBytes: clearGeometry

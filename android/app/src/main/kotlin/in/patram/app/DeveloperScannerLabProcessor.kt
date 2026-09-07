@@ -64,13 +64,21 @@ internal class DeveloperScannerLabProcessor(
         val corners = detection["corners"] as? List<*>
         debugBitmaps.remove(PERSPECTIVE_FILE_NAME)
         if (corners != null && corners.size == 8) {
-            val perspective = vision.renderCachedPerspective(
-                image,
-                corners.map { value -> (value as Number).toDouble() },
-                PREVIEW_MAXIMUM_DIMENSION,
-            )
-            result["perspectiveBytes"] = perspective.previewBytes
-            debugBitmaps[PERSPECTIVE_FILE_NAME] = perspective.fullResolutionBytes
+            try {
+                val perspective = vision.renderCachedPerspective(
+                    image,
+                    corners.map { value -> (value as Number).toDouble() },
+                    PREVIEW_MAXIMUM_DIMENSION,
+                )
+                result["perspectiveBytes"] = perspective.previewBytes
+                debugBitmaps[PERSPECTIVE_FILE_NAME] = perspective.fullResolutionBytes
+            } catch (_: Exception) {
+                // Keep failure diagnostics exportable even when the warp is rejected.
+                result["perspectiveConfidence"] = 0.0
+                result["failureReasons"] =
+                    ((result["failureReasons"] as? List<*>)?.filterIsInstance<String>()
+                        ?: emptyList()) + "Perspective rejected"
+            }
         }
         result["detectionTimeMs"] = elapsed / NANOSECONDS_PER_MILLISECOND
         return result
@@ -229,7 +237,6 @@ internal class DeveloperScannerLabProcessor(
             DOCUMENT_MASK_FILE_NAME,
             CANDIDATE_CONTOURS_FILE_NAME,
             WINNING_POLYGON_FILE_NAME,
-            PERSPECTIVE_FILE_NAME,
             WHITE_FILE_NAME,
             MAGIC_FILE_NAME,
             ULTRA_FILE_NAME,

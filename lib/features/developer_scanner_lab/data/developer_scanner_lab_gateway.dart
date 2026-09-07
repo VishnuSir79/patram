@@ -105,6 +105,7 @@ final class PlatformDeveloperScannerLabGateway
               .whereType<Map<Object?, Object?>>()
               .map(
                 (candidate) => DeveloperGeometryCandidateDiagnostic(
+                  confidences: DeveloperGeometryConfidences.fromMap(candidate),
                   score: _double(candidate['score']),
                   textDensity: _double(candidate['textDensity']),
                   paperProbability: _double(candidate['paperProbability']),
@@ -124,6 +125,7 @@ final class PlatformDeveloperScannerLabGateway
               .toList(growable: false)
         : const <DeveloperGeometryCandidateDiagnostic>[];
     return DeveloperGeometryResult(
+      confidences: DeveloperGeometryConfidences.fromMap(result!),
       corners: corners,
       confidence: _double(result?['confidence']),
       detectionTimeMs: _double(result?['detectionTimeMs']),
@@ -205,8 +207,9 @@ final class PlatformDeveloperScannerLabGateway
       'ocrTimeMs': state.ocrTimeMs,
       'ocrConfidence': state.ocrConfidence,
       'documentConfidence': state.confidence,
+      ...state.confidences.toJson(),
       'edgeThreshold': geometry.edgeThreshold,
-      'cornerConfidence': geometry.cornerConfidence,
+      'cornerConfidenceWeight': geometry.cornerConfidence,
       'paperProbability': geometry.paperProbability,
       'aspectRatioWeight': geometry.aspectRatioWeight,
       'textEvidence': geometry.textEvidenceWeight,
@@ -247,14 +250,13 @@ final class PlatformDeveloperScannerLabGateway
       'geometryCandidates': state.candidates
           .map((candidate) => candidate.toJson())
           .toList(growable: false),
-      'chosenCandidate': state.candidates.isEmpty
+      'chosenCandidate': state.corners == null
           ? null
-          : state.candidates
-                .reduce(
-                  (first, second) =>
-                      first.score >= second.score ? first : second,
-                )
-                .toJson(),
+          : <String, Object?>{
+              'corners': corners,
+              'score': state.confidence,
+              ...state.confidences.toJson(),
+            },
       'artifactAvailability': <String, bool>{
         'edge': state.edgeBytes != null,
         'documentMask': state.maskBytes != null,

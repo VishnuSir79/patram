@@ -193,6 +193,7 @@ final class DeveloperScannerLabController
         status: DeveloperScannerLabStatus.ready,
         corners: result.corners,
         confidence: result.confidence,
+        confidences: result.confidences,
         detectionTimeMs: result.detectionTimeMs,
         edgeBytes: result.edgeBytes,
         maskBytes: result.maskBytes,
@@ -202,6 +203,7 @@ final class DeveloperScannerLabController
         winningPolygonBytes: result.winningPolygonBytes,
         candidates: result.candidates,
         clearCorners: result.corners == null,
+        clearPerspective: result.perspectiveBytes == null,
       );
     } on Object {
       if (request == _generation) {

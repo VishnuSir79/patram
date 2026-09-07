@@ -158,6 +158,9 @@ internal class DocumentVisionProcessor {
                 HashMap<String, Any>(detectionMap(detection)).apply {
                     put("width", image.cols())
                     put("height", image.rows())
+                    putAll(analysisResult.confidences.toMap())
+                    put("confidenceSubject", if (detection != null) "selectedPolygon" else
+                        if (bestDiagnostic != null) "rejectedCandidate" else "noCandidate")
                     if (detection == null && bestDiagnostic != null) {
                         put("confidence", bestDiagnostic.score)
                         put("candidateScore", bestDiagnostic.score)
@@ -1440,6 +1443,7 @@ internal class DocumentVisionProcessor {
                     areaRatio = candidate.areaRatio,
                     fallback = false,
                     rejectionReason = candidate.rejectionReason,
+                    confidences = candidate.confidences,
                 )
             }
         } else {
@@ -1449,6 +1453,7 @@ internal class DocumentVisionProcessor {
             selected = selected,
             diagnostics = diagnostics,
             debugArtifacts = result.debugArtifacts,
+            confidences = result.confidences,
         )
     }
 
@@ -2786,6 +2791,7 @@ internal class DocumentVisionProcessor {
         val selected: DetectionCandidate?,
         val diagnostics: List<CandidateDiagnostic>,
         val debugArtifacts: GeometryDebugArtifacts? = null,
+        val confidences: GeometryConfidences = GeometryConfidences(),
     )
 
     private data class CandidateDiagnostic(
@@ -2801,6 +2807,7 @@ internal class DocumentVisionProcessor {
         val areaRatio: Double,
         val fallback: Boolean,
         val rejectionReason: String?,
+        val confidences: GeometryConfidences = GeometryConfidences(),
     ) {
         fun toMap(): Map<String, Any> = mapOf(
             "score" to score,
@@ -2815,7 +2822,7 @@ internal class DocumentVisionProcessor {
             "areaRatio" to areaRatio,
             "fallback" to fallback,
             "rejectionReason" to (rejectionReason ?: "none"),
-        )
+        ) + confidences.toMap()
     }
 
     private data class CandidateEvaluation(

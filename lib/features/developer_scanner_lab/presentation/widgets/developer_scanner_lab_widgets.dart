@@ -302,6 +302,26 @@ final class DeveloperDiagnosticsGrid extends StatelessWidget {
         source == null ? '—' : '${source.width} × ${source.height}',
       ),
       ('Confidence', '${(state.confidence * 100).toStringAsFixed(1)}%'),
+      ('Paper Confidence', _percentage(state.confidences.paperConfidence)),
+      (
+        'Geometry Confidence',
+        _percentage(state.confidences.geometryConfidence),
+      ),
+      ('Corner Confidence', _percentage(state.confidences.cornerConfidence)),
+      (
+        'Perspective Confidence',
+        _percentage(state.confidences.perspectiveConfidence),
+      ),
+      ('Edge Confidence', _percentage(state.confidences.edgeConfidence)),
+      ('Measurement scope', state.confidences.subject),
+      (
+        'Geometry failure reasons',
+        state.detectionTimeMs == null
+            ? '—'
+            : state.confidences.failureReasons.isEmpty
+            ? 'None'
+            : state.confidences.failureReasons.join('\n'),
+      ),
       ('Detection', _milliseconds(state.detectionTimeMs)),
       ('Perspective', _degrees(state.perspectiveAngle)),
       ('Skew', _degrees(state.skewAngle)),
@@ -354,6 +374,9 @@ final class DeveloperDiagnosticsGrid extends StatelessWidget {
   String _milliseconds(double? value) {
     return value == null ? '—' : '${value.toStringAsFixed(0)} ms';
   }
+
+  String _percentage(double value) =>
+      state.detectionTimeMs == null ? '—' : '${value.toStringAsFixed(1)}%';
 
   String _degrees(double? value) {
     return value == null ? '—' : '${value.toStringAsFixed(2)}°';
