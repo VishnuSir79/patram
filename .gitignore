@@ -1,0 +1,21 @@
+# Local tooling and build output
+.gradle/
+.kotlin/
+**/build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+.bootstrap/
+*.log
+
+# Signing credentials must never enter source control
+*.jks
+*.keystore
+keystore.properties
+
+# Device captures / generated artifacts
+captures/
+.externalNativeBuild/
+.cxx/

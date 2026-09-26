@@ -1,0 +1,61 @@
+package `in`.patram.app.ui.theme
+
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.graphics.Color
+
+internal val LightColors = lightColorScheme(
+    primary = Color(0xFF245C46),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFD8EADC),
+    onPrimaryContainer = Color(0xFF123C2C),
+    secondary = Color(0xFF536456),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFE4EADD),
+    onSecondaryContainer = Color(0xFF26352A),
+    tertiary = Color(0xFF785A32),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFF1E1C5),
+    onTertiaryContainer = Color(0xFF4D3517),
+    background = Color(0xFFF8F7F2),
+    onBackground = Color(0xFF202A23),
+    surface = Color(0xFFF8F7F2),
+    onSurface = Color(0xFF202A23),
+    surfaceVariant = Color(0xFFE6E9DF),
+    onSurfaceVariant = Color(0xFF586159),
+    outline = Color(0xFF788176),
+    outlineVariant = Color(0xFFD9DFD4),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF1F2EB),
+    surfaceContainer = Color(0xFFEDEFE7),
+    surfaceContainerHigh = Color(0xFFE7EAE1),
+    surfaceContainerHighest = Color(0xFFE2E5DC),
+)
+
+internal val DarkColors = darkColorScheme(
+    primary = Color(0xFFA6D5B5),
+    onPrimary = Color(0xFF103824),
+    primaryContainer = Color(0xFF28513B),
+    onPrimaryContainer = Color(0xFFD3EFDA),
+    secondary = Color(0xFFB8CDB8),
+    onSecondary = Color(0xFF243627),
+    secondaryContainer = Color(0xFF354A38),
+    onSecondaryContainer = Color(0xFFDAEAD6),
+    tertiary = Color(0xFFE6C18C),
+    onTertiary = Color(0xFF422D0E),
+    tertiaryContainer = Color(0xFF5B4324),
+    onTertiaryContainer = Color(0xFFFFDEAF),
+    background = Color(0xFF111713),
+    onBackground = Color(0xFFE3E9DF),
+    surface = Color(0xFF111713),
+    onSurface = Color(0xFFE3E9DF),
+    surfaceVariant = Color(0xFF3C473E),
+    onSurfaceVariant = Color(0xFFBECABD),
+    outline = Color(0xFF889687),
+    outlineVariant = Color(0xFF3C493F),
+    surfaceContainerLowest = Color(0xFF0B120E),
+    surfaceContainerLow = Color(0xFF19211B),
+    surfaceContainer = Color(0xFF1D261F),
+    surfaceContainerHigh = Color(0xFF283129),
+    surfaceContainerHighest = Color(0xFF333D34),
+)

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Patram</string>
+    <string name="brand_devanagari" translatable="false">पत्रम्</string>
+    <string name="brand_tagline">Scan. Preserve. Share.</string>
+    <string name="home_intro">A home for your documents.</string>
+    <string name="scan_document">Scan Document</string>
+    <string name="scan_description">Start with a paper document</string>
+    <string name="import_gallery">Import from Gallery</string>
+    <string name="import_description">Bring your existing images together</string>
+    <string name="recent_documents">Recent Documents</string>
+    <string name="empty_title">A fresh page awaits</string>
+    <string name="empty_description">Your saved documents will live here, ready to find when you need them.</string>
+    <string name="empty_hint">Made for the things worth keeping.</string>
+    <string name="search_documents">Search documents</string>
+    <string name="close_search">Close search</string>
+    <string name="clear_search">Clear search</string>
+    <string name="search_empty_title">No documents to search yet</string>
+    <string name="search_empty_description">Saved documents will appear here when your library is ready.</string>
+    <string name="no_results_title">No matching documents</string>
+    <string name="no_results_description">Try a different document name.</string>
+    <string name="settings">Settings</string>
+    <string name="navigate_back">Go back</string>
+    <string name="back_home">Back to Home</string>
+    <string name="not_available_yet">Not available yet</string>
+    <string name="scanner_title">Scanner</string>
+    <string name="scanner_pending">Document scanning is coming in a future update. Camera capture is not available in this build.</string>
+    <string name="import_pending">Gallery import is coming in a future update. No images have been opened or imported.</string>
+    <string name="editor_title">Document Editor</string>
+    <string name="editor_pending">Document editing is coming in a future update. No document is open.</string>
+    <string name="viewer_title">Document Viewer</string>
+    <string name="viewer_pending">Document viewing is coming in a future update. No document is open.</string>
+    <string name="understood">Got it</string>
+    <string name="appearance">Appearance</string>
+    <string name="appearance_system">Follows your device</string>
+    <string name="appearance_description">Patram automatically switches between light and dark themes with your system setting.</string>
+    <string name="about_patram">About Patram</string>
+    <string name="version_label">Version %1$s</string>
+    <string name="foundation_label">Foundation preview</string>
+    <string name="settings_pending">More settings will arrive as new features become available.</string>
+    <plurals name="document_pages">
+        <item quantity="one">%d page</item>
+        <item quantity="other">%d pages</item>
+    </plurals>
+</resources>
