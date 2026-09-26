@@ -7,5 +7,6 @@ data class HomeUiState(
     val query: String = "",
     val isSearchOpen: Boolean = false,
     val hasDocuments: Boolean = false,
+    val hasLoadError: Boolean = false,
     val documents: List<DocumentSummary> = emptyList(),
 )

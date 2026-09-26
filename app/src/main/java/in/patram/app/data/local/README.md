@@ -13,4 +13,6 @@ When the document-storage phase is authorized:
 4. Bind the implementation in `AppContainer` and add migration tests before a
    schema change. Do not use destructive migration fallback for user documents.
 5. Design file lifecycle, deletion, access, backup and document identifiers as
-   part of that phase. No document files are stored in this foundation.
+   part of that phase. Phase 2A stores immutable originals and minimal per-page
+   recovery JSON through `OriginalImageStore`; migrate those records without
+   deleting originals when the document database is introduced.

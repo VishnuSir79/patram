@@ -60,6 +60,11 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.savedstate)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.androidx.camera.core)
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
+    implementation(libs.androidx.exifinterface)
     // Persistence boundary is ready; entities, DAOs and KSP arrive with the database phase.
     implementation(libs.androidx.room.runtime)
     debugImplementation(libs.androidx.compose.ui.tooling)

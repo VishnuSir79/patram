@@ -35,19 +35,23 @@ is pinned by SHA-256. On a new machine, Gradle resolves dependencies from Google
 Maven, Maven Central and the Gradle Plugin Portal. AGP 9 uses built-in Kotlin;
 do not additionally apply `org.jetbrains.kotlin.android`.
 
-## Foundation behavior
+## Current behavior — Phase 2A
 
 - The launcher opens Home with the bilingual wordmark, document actions, search,
   Settings and an honest empty library.
 - Search expands from the toolbar, filters document titles through the ViewModel,
   and saves its query/open state using `SavedStateHandle`. Back closes search.
-- Scan opens an explicitly unfinished scanner screen. Import opens an explanatory
-  dialog. Neither requests permissions nor accesses a camera or gallery.
+- Scan opens a rear-camera CameraX preview with manual capture, flash Off/On/Auto
+  where available, and a static framing guide. Only CAMERA permission is requested.
+- Home Import and the scanner gallery shortcut use the Android Photo Picker, with
+  the Activity Result contract's document-picker fallback on older devices.
+- Both sources use the same photo review: Retake/Choose another, Use Photo, then
+  confirmation. Accepted pages appear in the existing Recent Documents section.
 - Settings displays the app version and describes the current system-driven theme.
 - Light/dark colors follow the device; system bars, cutouts and keyboard insets are
   handled. Content scrolls on small windows and at enlarged font sizes.
-- Editor and viewer destinations are safe placeholders. There are no fabricated
-  documents or controls implying implemented editing, viewing or export.
+- The viewer displays a single accepted original. The editor remains a safe
+  placeholder; multi-page documents, editing and export are not implemented.
 
 ## Architecture
 
@@ -60,10 +64,11 @@ One `app` Gradle module, with logical feature packages under `in.patram.app`:
 | `ui/home` | Stateless screen components, route, immutable value state and ViewModel |
 | `ui/theme`, `ui/components` | Brand theme and shared presentation components |
 | `ui/settings` | Foundation settings information |
-| `documents` | Document metadata, repository contract, editor/viewer placeholders |
-| `data/documents` | Empty repository binding for this phase |
+| `documents` | Document metadata, repository contract, accepted-page viewer and editor placeholder |
+| `data/documents` | Maps accepted session pages into Home's existing repository contract |
+| `data/images` | Original storage, atomic page recovery records and sampled EXIF-aware decoding |
 | `data/local` | Documented Room integration boundary |
-| `scanner` | Explicitly unfinished scanner destination |
+| `scanner` | Camera permission/binding, intake ViewModel, session state and common photo review |
 | `pdf`, `ocr`, `smartid` | Reserved boundaries documented for later phases |
 
 `MainActivity` only configures edge-to-edge and hosts Compose. `PatramApplication`
@@ -74,14 +79,23 @@ than doing document work. Read-only document snapshots never expose mutable data
 
 Room runtime is prepared, but no database is opened. See
 `app/src/main/java/in/patram/app/data/local/README.md` for the future DAO/entity,
-schema export and migration boundary. Add document-ID navigation arguments when
-real documents exist; the current internal placeholder routes do not accept files.
+schema export and migration boundary. Navigation accepts stable page IDs only,
+not external file paths. There is still no full document database.
+
+Originals are stored under private `filesDir/originals/`, never cache. Unique UUID
+names prevent overwrites. Gallery originals are copied byte-for-byte; orientation
+is normalized for display using EXIF metadata, not by modifying the original.
+Previews decode off the main thread at a maximum 1600-pixel edge (2048 hard cap).
+Small atomic records under `filesDir/scan-session/` recover accepted session pages
+after restart. Retake/Discard only removes an unaccepted draft. See
+[Phase 2A details and phone checklist](docs/PHASE_2A.md).
 
 ## Scope and release preparation
 
-Intentionally deferred: scanning/camera, gallery import, OpenCV, OCR, PDFs, document
-storage/editing/viewing, subscriptions, Smart ID and cloud services. No related
-permissions or SDKs are added. PDF/OCR/Smart ID packages contain documentation only.
+Intentionally deferred: OpenCV, edge detection, auto capture, crop handles,
+perspective correction, filters, OCR, PDFs, full document database/editing,
+subscriptions, Smart ID and cloud services. PDF/OCR/Smart ID packages contain
+documentation only. CameraX and ExifInterface use pinned stable versions.
 
 The simple launcher mark has legacy, adaptive and monochrome resources. Replace
 `ic_launcher_foreground.xml`, `ic_launcher_monochrome.xml`, legacy mipmaps and
@@ -97,14 +111,15 @@ storage/backup design exists. This foundation has no network permission or analy
 No emulator or device installation is part of the initial build workflow.
 
 1. Install the debug APK and launch Patram; verify the Home wordmark and empty state.
-2. Tap Scan, verify the availability notice and return using toolbar/system Back.
-3. Tap Import, dismiss its notice with both Got it and Back; verify no picker opens.
+2. Tap Scan, grant Camera, capture a page, verify orientation, Retake, then Use Photo.
+3. Import one photo, verify review/confirmation, then reopen it from Recent Documents.
 4. Open search, type/clear a query, rotate, then use Back to close search.
 5. Open Settings and verify the version and appearance description.
 6. Toggle the device light/dark setting; check Home, dialogs and system-bar contrast.
 7. Check gesture/three-button navigation, landscape, large text and TalkBack labels.
 
-Android Studio previews cover light, dark and enlarged-text Home layouts. Runtime
-launch and visual behavior require the owner's real-phone validation.
+Android Studio previews cover light, dark and enlarged-text Home layouts. The
+foundation was verified on a real phone by the owner; Phase 2A camera/gallery
+behavior requires the next real-phone validation.
 
 Toolchain reference: [AGP 9.0 compatibility](https://developer.android.com/build/releases/agp-9-0-0-release-notes).

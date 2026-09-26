@@ -36,7 +36,7 @@ internal fun HomeScreen(
     onScan: () -> Unit,
     onImport: () -> Unit,
     onSettings: () -> Unit,
-    onDocument: () -> Unit,
+    onDocument: (String) -> Unit,
     onSearchChange: (String) -> Unit,
     onSearchToggle: () -> Unit,
 ) {
@@ -70,11 +70,16 @@ internal fun HomeScreen(
                         PatramIcon(R.drawable.ic_document, null, Modifier.size(20.dp))
                     }
                 }
-                if (state.documents.isEmpty()) {
+                if (state.hasLoadError) {
+                    item(key = "library-error") {
+                        Text(stringResource(R.string.page_library_error), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                if (state.documents.isEmpty() && !state.hasLoadError) {
                     item(key = "empty") { EmptyDocuments(state) }
                 } else {
                     items(items = state.documents, key = { it.id }) { document ->
-                        DocumentRow(document = document, onClick = onDocument)
+                        DocumentRow(document = document, onClick = { onDocument(document.id) })
                     }
                 }
                 item(key = "footer") {

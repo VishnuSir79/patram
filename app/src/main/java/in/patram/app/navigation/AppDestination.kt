@@ -1,10 +1,10 @@
 package `in`.patram.app.navigation
 
-/** Internal destinations only. Add validated document IDs with the persistence phase. */
+/** Only stable internal page identifiers enter navigation; never file paths or gallery URIs. */
 internal enum class AppDestination(val route: String) {
     Home("home"),
-    Scanner("scanner"),
+    Scanner("scanner?entry={entry}"),
     DocumentEditor("document/editor"),
-    DocumentViewer("document/viewer"),
+    DocumentViewer("document/viewer?pageId={pageId}"),
     Settings("settings"),
 }

@@ -7,6 +7,7 @@ import `in`.patram.app.documents.DocumentRepository
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.stateIn
 
 class HomeViewModel(
@@ -25,6 +26,8 @@ class HomeViewModel(
             hasDocuments = documents.isNotEmpty(),
             documents = documents.filter { it.title.contains(query.trim(), ignoreCase = true) },
         )
+    }.catch {
+        emit(HomeUiState(query = query.value, isSearchOpen = searchOpen.value, hasLoadError = true))
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
