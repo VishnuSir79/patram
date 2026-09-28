@@ -5,9 +5,11 @@ import 'package:patram/core/security/secure_storage.dart';
 import 'package:patram/features/document_session/presentation/providers/document_session_provider.dart';
 import 'package:patram/features/ocr/presentation/providers/ocr_provider.dart';
 import 'package:patram/features/ocr_editor/data/datasources/ocr_editor_file_data_source.dart';
+import 'package:patram/features/ocr_editor/data/repositories/android_ocr_text_export_repository.dart';
 import 'package:patram/features/ocr_editor/data/repositories/local_ocr_editor_repository.dart';
 import 'package:patram/features/ocr_editor/domain/entities/ocr_editable_document.dart';
 import 'package:patram/features/ocr_editor/domain/repositories/ocr_editor_repository.dart';
+import 'package:patram/features/ocr_editor/domain/repositories/ocr_text_export_repository.dart';
 import 'package:patram/features/ocr_editor/domain/usecases/find_text.dart';
 import 'package:patram/features/ocr_editor/domain/usecases/load_ocr.dart';
 import 'package:patram/features/ocr_editor/domain/usecases/redo.dart';
@@ -30,6 +32,12 @@ final ocrEditorRepositoryProvider = Provider<OcrEditorRepository>((ref) {
   );
 });
 
+final ocrTextExportRepositoryProvider = Provider<OcrTextExportRepository>((
+  ref,
+) {
+  return const AndroidOcrTextExportRepository();
+});
+
 final ocrEditorControllerProvider =
     NotifierProvider<OcrEditorController, OcrEditorState>(
       OcrEditorController.new,
@@ -39,8 +47,8 @@ final class OcrEditorController extends Notifier<OcrEditorState> {
   static const _historyLimit = 100;
   static const _autosaveDelay = Duration(milliseconds: 650);
 
-  late final OcrEditorRepository _repository;
-  late final LoadOcr _load;
+  late OcrEditorRepository _repository;
+  late LoadOcr _load;
   final _updateText = const UpdateText();
   final _findText = const FindText();
   final _replaceText = const ReplaceText();
@@ -55,13 +63,17 @@ final class OcrEditorController extends Notifier<OcrEditorState> {
 
   @override
   OcrEditorState build() {
-    _repository = ref.watch(ocrEditorRepositoryProvider);
+    _repository = ref.read(ocrEditorRepositoryProvider);
     _load = LoadOcr(_repository);
     ref.onDispose(() {
       _autosaveTimer?.cancel();
       final document = _latestDocument;
       if (document != null) {
-        unawaited(_saveTail.then((_) => _repository.save(document)));
+        unawaited(
+          _saveTail
+              .then((_) => _repository.save(document))
+              .then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+        );
       }
     });
     return const OcrEditorState.initial();
@@ -219,11 +231,11 @@ final class OcrEditorController extends Notifier<OcrEditorState> {
     _setDocument(result.document);
   }
 
-  Future<void> saveNow() async {
+  Future<bool> saveNow() async {
     _autosaveTimer?.cancel();
     final document = state.document;
     if (document == null) {
-      return;
+      return false;
     }
     final generation = ++_saveGeneration;
     state = state.copyWith(isSaving: true, revision: state.revision + 1);
@@ -241,6 +253,7 @@ final class OcrEditorController extends Notifier<OcrEditorState> {
           revision: state.revision + 1,
         );
       }
+      return true;
     } on Object {
       if (generation == _saveGeneration) {
         state = state.copyWith(
@@ -249,6 +262,7 @@ final class OcrEditorController extends Notifier<OcrEditorState> {
           revision: state.revision + 1,
         );
       }
+      return false;
     }
   }
 
@@ -280,7 +294,10 @@ final class OcrEditorController extends Notifier<OcrEditorState> {
       revision: state.revision + 1,
     );
     _autosaveTimer?.cancel();
-    _autosaveTimer = Timer(_autosaveDelay, () => unawaited(saveNow()));
+    _autosaveTimer = Timer(
+      _autosaveDelay,
+      () => unawaited(saveNow().then<void>((_) {})),
+    );
   }
 
   void _replaceHistory(

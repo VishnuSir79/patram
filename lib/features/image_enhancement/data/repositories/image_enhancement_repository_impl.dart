@@ -5,13 +5,13 @@ import 'package:patram/features/image_enhancement/data/datasources/image_enhance
 import 'package:patram/features/image_enhancement/domain/entities/image_enhancement_result.dart';
 import 'package:patram/features/image_enhancement/domain/repositories/image_enhancement_repository.dart';
 
-/// Active-page-only repository with a bounded seven-filter preview cache.
+/// Active-page-only repository with a bounded filter preview cache.
 final class ImageEnhancementRepositoryImpl
     implements ImageEnhancementRepository {
   /// Creates the repository.
   ImageEnhancementRepositoryImpl(this._engine);
 
-  static const _maximumCachedPreviews = 7;
+  static const _maximumCachedPreviews = 8;
   final ImageEnhancementEngine _engine;
   final LinkedHashMap<_PreviewKey, Future<ImageEnhancementPreview>>
   _previewCache = LinkedHashMap();

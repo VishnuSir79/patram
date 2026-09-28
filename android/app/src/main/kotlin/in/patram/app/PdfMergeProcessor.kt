@@ -3,6 +3,7 @@ package `in`.patram.app
 import android.content.Intent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.multipdf.PDFMergerUtility
 import io.flutter.plugin.common.MethodChannel
@@ -82,6 +83,7 @@ class PdfMergeProcessor(
         executor.execute {
             try {
                 require(paths.size in 2..MAXIMUM_SOURCE_COUNT)
+                PDFBoxResourceLoader.init(activity.applicationContext)
                 resetDirectory(exportDirectory)
                 val sources = paths.map(::validatedImport)
                 val output = File(exportDirectory, "Patram-Merged.pdf")

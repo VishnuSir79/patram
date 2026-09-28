@@ -7,7 +7,7 @@ import 'package:patram/features/scanner/domain/entities/document_geometry.dart';
 import 'package:patram/features/scanner/domain/entities/prepared_page.dart';
 
 /// Bounded image preview with draggable and keyboard-accessible crop corners.
-class DocumentCropEditor extends StatelessWidget {
+class DocumentCropEditor extends StatefulWidget {
   /// Creates the manual crop editor.
   const DocumentCropEditor({
     required this.draft,
@@ -23,6 +23,13 @@ class DocumentCropEditor extends StatelessWidget {
   onCornerChanged;
 
   @override
+  State<DocumentCropEditor> createState() => _DocumentCropEditorState();
+}
+
+class _DocumentCropEditorState extends State<DocumentCropEditor> {
+  DocumentCorner? _activeCorner;
+
+  @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return ColoredBox(
@@ -31,8 +38,8 @@ class DocumentCropEditor extends StatelessWidget {
         builder: (context, constraints) {
           final availableSize = constraints.biggest;
           final sourceSize = Size(
-            draft.orientedImageSize.width.toDouble(),
-            draft.orientedImageSize.height.toDouble(),
+            widget.draft.orientedImageSize.width.toDouble(),
+            widget.draft.orientedImageSize.height.toDouble(),
           );
           final fitted = applyBoxFit(BoxFit.contain, sourceSize, availableSize);
           final imageRect = Alignment.center.inscribe(
@@ -46,9 +53,9 @@ class DocumentCropEditor extends StatelessWidget {
               Positioned.fromRect(
                 rect: imageRect,
                 child: RotatedBox(
-                  quarterTurns: draft.quarterTurns,
+                  quarterTurns: widget.draft.quarterTurns,
                   child: Image.memory(
-                    draft.analysis.previewBytes,
+                    widget.draft.analysis.previewBytes,
                     fit: BoxFit.fill,
                     gaplessPlayback: true,
                     filterQuality: FilterQuality.medium,
@@ -60,7 +67,7 @@ class DocumentCropEditor extends StatelessWidget {
                 child: CustomPaint(
                   painter: _ManualCropPainter(
                     imageRect: imageRect,
-                    corners: draft.corners,
+                    corners: widget.draft.corners,
                     lineColor: colors.secondary,
                     scrimColor: colors.scrim.withValues(alpha: 0.54),
                   ),
@@ -71,6 +78,14 @@ class DocumentCropEditor extends StatelessWidget {
                   context,
                   corner: corner,
                   imageRect: imageRect,
+                ),
+              if (_activeCorner case final DocumentCorner corner)
+                _CropMagnifier(
+                  imageBytes: widget.draft.analysis.previewBytes,
+                  quarterTurns: widget.draft.quarterTurns,
+                  point: widget.draft.corners.pointFor(corner),
+                  imageRect: imageRect,
+                  availableSize: availableSize,
                 ),
             ],
           );
@@ -84,7 +99,7 @@ class DocumentCropEditor extends StatelessWidget {
     required DocumentCorner corner,
     required Rect imageRect,
   }) {
-    final point = draft.corners.pointFor(corner);
+    final point = widget.draft.corners.pointFor(corner);
     return Positioned(
       left:
           imageRect.left +
@@ -97,8 +112,11 @@ class DocumentCropEditor extends StatelessWidget {
       child: _CropHandle(
         corner: corner,
         point: point,
+        active: _activeCorner == corner,
+        onDragStart: () => setState(() => _activeCorner = corner),
+        onDragEnd: () => setState(() => _activeCorner = null),
         onDelta: (delta) {
-          onCornerChanged(
+          widget.onCornerChanged(
             corner,
             NormalizedPoint.clamped(
               x: point.x + (delta.dx / imageRect.width),
@@ -115,11 +133,17 @@ class _CropHandle extends StatelessWidget {
   const _CropHandle({
     required this.corner,
     required this.point,
+    required this.active,
+    required this.onDragStart,
+    required this.onDragEnd,
     required this.onDelta,
   });
 
   final DocumentCorner corner;
   final NormalizedPoint point;
+  final bool active;
+  final VoidCallback onDragStart;
+  final VoidCallback onDragEnd;
   final ValueChanged<Offset> onDelta;
 
   @override
@@ -196,13 +220,19 @@ class _CropHandle extends StatelessWidget {
         child: Focus(
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
+            onPanStart: (_) => onDragStart(),
             onPanUpdate: (details) => onDelta(details.delta),
+            onPanEnd: (_) => onDragEnd(),
+            onPanCancel: onDragEnd,
             child: SizedBox.square(
               dimension: AppSpacing.target,
               child: Center(
-                child: Container(
-                  width: AppSpacing.lg,
-                  height: AppSpacing.lg,
+                child: AnimatedContainer(
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 120),
+                  width: active ? AppSpacing.xl : AppSpacing.lg,
+                  height: active ? AppSpacing.xl : AppSpacing.lg,
                   decoration: BoxDecoration(
                     color: colors.secondary,
                     shape: BoxShape.circle,
@@ -210,6 +240,99 @@ class _CropHandle extends StatelessWidget {
                       color: colors.onSecondary,
                       width: AppSpacing.optical,
                     ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CropMagnifier extends StatelessWidget {
+  const _CropMagnifier({
+    required this.imageBytes,
+    required this.quarterTurns,
+    required this.point,
+    required this.imageRect,
+    required this.availableSize,
+  });
+
+  final Uint8List imageBytes;
+  final int quarterTurns;
+  final NormalizedPoint point;
+  final Rect imageRect;
+  final Size availableSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final magnifierSize = AppSpacing.hero + AppSpacing.xxl;
+    final horizontalPadding = AppSpacing.md;
+    final verticalPadding = AppSpacing.md;
+    final pointOffset = Offset(
+      imageRect.left + (point.x * imageRect.width),
+      imageRect.top + (point.y * imageRect.height),
+    );
+    final left = pointOffset.dx > availableSize.width / 2
+        ? imageRect.left + horizontalPadding
+        : imageRect.right - magnifierSize - horizontalPadding;
+    final top = pointOffset.dy > availableSize.height / 2
+        ? imageRect.top + verticalPadding
+        : imageRect.bottom - magnifierSize - verticalPadding;
+    final colors = Theme.of(context).colorScheme;
+    final alignment = Alignment((point.x * 2) - 1, (point.y * 2) - 1);
+
+    return Positioned(
+      left: left.clamp(0, availableSize.width - magnifierSize),
+      top: top.clamp(0, availableSize.height - magnifierSize),
+      width: magnifierSize,
+      height: magnifierSize,
+      child: IgnorePointer(
+        child: Semantics(
+          label: context.patramText(
+            english: 'Magnified crop corner',
+            hindi: 'बड़ा किया गया क्रॉप कोना',
+          ),
+          child: ExcludeSemantics(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.surface,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: colors.secondary,
+                  width: AppSpacing.xxs,
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpacing.xxs),
+                child: ClipOval(
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Transform.scale(
+                        scale: 2.5,
+                        alignment: alignment,
+                        child: RotatedBox(
+                          quarterTurns: quarterTurns,
+                          child: Image.memory(
+                            imageBytes,
+                            fit: BoxFit.cover,
+                            alignment: alignment,
+                            gaplessPlayback: true,
+                            filterQuality: FilterQuality.high,
+                          ),
+                        ),
+                      ),
+                      Center(
+                        child: Icon(
+                          Icons.add_rounded,
+                          color: colors.secondary,
+                          size: AppSpacing.xl,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),

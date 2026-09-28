@@ -212,7 +212,8 @@ void main() {
       );
 
       expect(find.text('Support & About'), findsOneWidget);
-      expect(find.text('Patram (पत्रम्)'), findsOneWidget);
+      expect(find.text('Patram'), findsOneWidget);
+      expect(find.text('Every Document Has A Story.'), findsOneWidget);
       final logo = tester.widget<Image>(find.byType(Image));
       expect(logo.image, isA<AssetImage>());
       expect(
@@ -229,18 +230,21 @@ void main() {
     },
   );
 
-  testWidgets('privacy policy discloses backup and Google Play processing', (
-    tester,
-  ) async {
-    await tester.pumpWidget(const MaterialApp(home: PrivacyPolicyPage()));
+  testWidgets(
+    'privacy policy discloses ML Kit, backup, and Google Play processing',
+    (tester) async {
+      await tester.pumpWidget(const MaterialApp(home: PrivacyPolicyPage()));
 
-    await tester.scrollUntilVisible(find.text('Encrypted backup'), 300);
-    expect(find.text('Encrypted backup'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Google Play purchases'), 300);
-    expect(find.text('Google Play purchases'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Public Privacy Policy'), 300);
-    expect(find.text('https://patram.app/privacy'), findsOneWidget);
-  });
+      await tester.scrollUntilVisible(find.text('ML Kit diagnostics'), 300);
+      expect(find.text('ML Kit diagnostics'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Encrypted backup'), 300);
+      expect(find.text('Encrypted backup'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Google Play purchases'), 300);
+      expect(find.text('Google Play purchases'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Public Privacy Policy'), 300);
+      expect(find.text('https://patram.app/privacy'), findsOneWidget);
+    },
+  );
 }
 
 void _noop() {}

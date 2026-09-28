@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:patram/core/diagnostics/pipeline_timing.dart';
 import 'package:patram/core/security/secure_storage.dart';
 import 'package:patram/features/document_session/domain/entities/scan_session.dart';
 import 'package:patram/features/ocr/data/datasources/ml_kit_ocr_data_source.dart';
@@ -97,7 +98,11 @@ final class OcrController extends Notifier<OcrState> {
     if (state.isProcessing || session.pages.isEmpty) {
       return;
     }
-    final entitlement = await _premiumAccess.read();
+    final entitlement = await PipelineTiming.measure(
+      'ocr.entitlement_read',
+      _premiumAccess.read,
+      pageCount: session.pages.length,
+    );
     if (session.pages.length > ScanSession.maximumPages &&
         !entitlement.allows(PremiumFeature.unlimitedOcr)) {
       state = OcrState.initial().copyWith(
@@ -109,9 +114,13 @@ final class OcrController extends Notifier<OcrState> {
       );
       return;
     }
-    final access = await _premiumAccess.request(
-      PremiumCapability.ocrSession,
-      operationId: session.sessionId,
+    final access = await PipelineTiming.measure(
+      'ocr.trial_access',
+      () => _premiumAccess.request(
+        PremiumCapability.ocrSession,
+        operationId: session.sessionId,
+      ),
+      pageCount: session.pages.length,
     );
     if (!access.allowed) {
       state = OcrState.initial().copyWith(
@@ -127,29 +136,38 @@ final class OcrController extends Notifier<OcrState> {
     final generation = _generation;
     _cancelRequested = false;
     _activeRequestId = null;
-    _sources
-      ..clear()
-      ..addEntries(
-        session.pages.indexed.map((entry) {
-          final (index, page) = entry;
-          return MapEntry(
-            page.pageId,
-            _OcrPageSource(
-              pageId: page.pageId,
-              pageIndex: index,
-              imageUri: page.currentPreviewImage.uri,
-              rotationDegrees: page.rotationMetadata.quarterTurns * 90,
-            ),
+    final (pageOrder, document) = PipelineTiming.measureSync(
+      'ocr.page_model_creation',
+      () {
+        _sources
+          ..clear()
+          ..addEntries(
+            session.pages.indexed.map((entry) {
+              final (index, page) = entry;
+              return MapEntry(
+                page.pageId,
+                _OcrPageSource(
+                  pageId: page.pageId,
+                  pageIndex: index,
+                  imageUri: page.currentPreviewImage.uri,
+                  rotationDegrees: page.rotationMetadata.quarterTurns * 90,
+                ),
+              );
+            }),
           );
-        }),
-      );
-    final pageOrder = session.pages
-        .map((page) => page.pageId)
-        .toList(growable: false);
-    final document = _createDocument(
-      sessionId: session.sessionId,
-      sessionCreatedAt: session.createdAt,
-      pageOrder: pageOrder,
+        final pageOrder = session.pages
+            .map((page) => page.pageId)
+            .toList(growable: false);
+        return (
+          pageOrder,
+          _createDocument(
+            sessionId: session.sessionId,
+            sessionCreatedAt: session.createdAt,
+            pageOrder: pageOrder,
+          ),
+        );
+      },
+      pageCount: session.pages.length,
     );
     state = OcrState(
       status: OcrQueueStatus.running,
@@ -162,7 +180,11 @@ final class OcrController extends Notifier<OcrState> {
       revision: state.revision + 1,
     );
     _persistLater();
-    await _run(pageOrder, generation);
+    await PipelineTiming.measure<void>(
+      'ocr.queue',
+      () => _run(pageOrder, generation),
+      pageCount: pageOrder.length,
+    );
   }
 
   /// Cancels the active page and prevents later pages from starting.
@@ -248,19 +270,29 @@ final class OcrController extends Notifier<OcrState> {
         revision: state.revision + 1,
       );
       try {
-        final page = await _recognizePage(
-          OcrPageInput(
-            requestId: requestId,
-            pageId: source.pageId,
-            pageIndex: source.pageIndex,
-            imageUri: source.imageUri,
-            rotationDegrees: source.rotationDegrees,
+        final page = await PipelineTiming.measure(
+          'ocr.page_recognition',
+          () => _recognizePage(
+            OcrPageInput(
+              requestId: requestId,
+              pageId: source.pageId,
+              pageIndex: source.pageIndex,
+              imageUri: source.imageUri,
+              rotationDegrees: source.rotationDegrees,
+            ),
           ),
+          pageCount: state.totalPages,
+          pageIndex: source.pageIndex,
         );
         if (generation != _generation || _cancelRequested) {
           break;
         }
-        final updated = _savePage(state.document!, page);
+        final updated = PipelineTiming.measureSync(
+          'ocr.page_result_save',
+          () => _savePage(state.document!, page),
+          pageCount: state.totalPages,
+          pageIndex: source.pageIndex,
+        );
         state = state.copyWith(
           document: updated,
           completedPages: state.completedPages + 1,

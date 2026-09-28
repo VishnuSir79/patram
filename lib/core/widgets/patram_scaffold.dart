@@ -15,6 +15,7 @@ class PatramScaffold extends StatelessWidget {
     this.bottomNavigationBar,
     this.contentPadding,
     this.constrainBody = true,
+    this.maxBodyWidth = AppSpacing.maxContentWidth,
     this.resizeToAvoidBottomInset = true,
     super.key,
   });
@@ -42,21 +43,28 @@ class PatramScaffold extends StatelessWidget {
   /// Whether to cap the body's readable width on larger displays.
   final bool constrainBody;
 
+  /// Maximum readable width when [constrainBody] is enabled.
+  final double maxBodyWidth;
+
   /// Whether the body resizes to avoid the on-screen keyboard.
   final bool resizeToAvoidBottomInset;
 
   @override
   Widget build(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    final horizontalPadding = width < AppSpacing.compactBreakpoint
+        ? AppSpacing.md
+        : width >= AppSpacing.expandedBreakpoint
+        ? AppSpacing.xxl
+        : AppSpacing.lg;
     final padding =
-        contentPadding ?? const EdgeInsets.symmetric(horizontal: AppSpacing.lg);
+        contentPadding ?? EdgeInsets.symmetric(horizontal: horizontalPadding);
     final paddedBody = Padding(padding: padding, child: body);
     final responsiveBody = constrainBody
         ? Align(
             alignment: Alignment.topCenter,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: AppSpacing.maxContentWidth,
-              ),
+              constraints: BoxConstraints(maxWidth: maxBodyWidth),
               child: paddedBody,
             ),
           )

@@ -38,9 +38,12 @@ class LibraryPage extends ConsumerStatefulWidget {
 
 class _LibraryPageState extends ConsumerState<LibraryPage> {
   final _searchFocusNode = FocusNode();
+  final _searchController = TextEditingController();
+  final Set<String> _selectedDocumentIds = {};
 
   @override
   void dispose() {
+    _searchController.dispose();
     _searchFocusNode.dispose();
     super.dispose();
   }
@@ -49,29 +52,60 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   Widget build(BuildContext context) {
     final state = ref.watch(libraryControllerProvider);
     final controller = ref.read(libraryControllerProvider.notifier);
-    return PatramScaffold(
+    final selectionActive = _selectedDocumentIds.isNotEmpty;
+    final scaffold = PatramScaffold(
+      maxBodyWidth: AppSpacing.maxWideContentWidth,
       appBar: PatramAppBar(
-        title: 'Patram',
-        actions: [
-          IconButton(
-            tooltip: context.patramText(english: 'Trash', hindi: 'ट्रैश'),
-            onPressed: widget.onTrash,
-            icon: const Icon(Icons.delete_outline_rounded),
-          ),
-          IconButton(
-            tooltip: context.patramText(
-              english: 'Search documents',
-              hindi: 'दस्तावेज़ खोजें',
-            ),
-            onPressed: _searchFocusNode.requestFocus,
-            icon: const Icon(Icons.search_rounded),
-          ),
-          IconButton(
-            tooltip: context.patramText(english: 'Settings', hindi: 'सेटिंग्स'),
-            onPressed: widget.onSettings,
-            icon: const Icon(Icons.settings_outlined),
-          ),
-        ],
+        title: selectionActive
+            ? context.patramText(
+                english: '${_selectedDocumentIds.length} selected',
+                hindi: '${_selectedDocumentIds.length} चुने गए',
+              )
+            : context.patramText(english: 'Patram', hindi: 'पत्रम्'),
+        leading: selectionActive
+            ? IconButton(
+                tooltip: context.patramText(
+                  english: 'Clear selection',
+                  hindi: 'चयन हटाएँ',
+                ),
+                onPressed: _clearSelection,
+                icon: const Icon(Icons.close_rounded),
+              )
+            : null,
+        actions: selectionActive
+            ? [
+                IconButton(
+                  tooltip: context.patramText(
+                    english: 'Select all visible documents',
+                    hindi: 'दिख रहे सभी दस्तावेज़ चुनें',
+                  ),
+                  onPressed: () => _selectAll(state.visibleDocuments),
+                  icon: const Icon(Icons.select_all_rounded),
+                ),
+              ]
+            : [
+                IconButton(
+                  tooltip: context.patramText(english: 'Trash', hindi: 'ट्रैश'),
+                  onPressed: widget.onTrash,
+                  icon: const Icon(Icons.delete_outline_rounded),
+                ),
+                IconButton(
+                  tooltip: context.patramText(
+                    english: 'Search documents',
+                    hindi: 'दस्तावेज़ खोजें',
+                  ),
+                  onPressed: _searchFocusNode.requestFocus,
+                  icon: const Icon(Icons.search_rounded),
+                ),
+                IconButton(
+                  tooltip: context.patramText(
+                    english: 'Settings',
+                    hindi: 'सेटिंग्स',
+                  ),
+                  onPressed: widget.onSettings,
+                  icon: const Icon(Icons.settings_outlined),
+                ),
+              ],
       ),
       contentPadding: const EdgeInsets.fromLTRB(
         AppSpacing.lg,
@@ -79,16 +113,18 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         AppSpacing.lg,
         AppSpacing.hero,
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: widget.onScanDocument,
-        icon: const Icon(Icons.document_scanner_outlined),
-        label: Text(
-          context.patramText(
-            english: 'Scan Document',
-            hindi: 'दस्तावेज़ स्कैन करें',
-          ),
-        ),
-      ),
+      floatingActionButton: selectionActive
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: widget.onScanDocument,
+              icon: const Icon(Icons.document_scanner_outlined),
+              label: Text(
+                context.patramText(
+                  english: 'Scan Document',
+                  hindi: 'दस्तावेज़ स्कैन करें',
+                ),
+              ),
+            ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -101,11 +137,19 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               english: 'Search documents',
               hindi: 'दस्तावेज़ खोजें',
             ),
+            controller: _searchController,
             focusNode: _searchFocusNode,
             onChanged: controller.setQuery,
           ),
           const SizedBox(height: AppSpacing.sm),
-          _LibraryControls(state: state, controller: controller),
+          if (selectionActive)
+            _SelectionActions(
+              onShare: () => unawaited(_shareSelected(state)),
+              onFavorite: () => unawaited(_favoriteSelected(state, controller)),
+              onDelete: () => unawaited(_deleteSelected(state, controller)),
+            )
+          else
+            _LibraryControls(state: state, controller: controller),
           if (state.isMutating) const LinearProgressIndicator(),
           if (state.failureMessage case final message?)
             Padding(
@@ -120,11 +164,21 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         ],
       ),
     );
+    return PopScope<Object?>(
+      canPop: !selectionActive,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && selectionActive) {
+          _clearSelection();
+        }
+      },
+      child: scaffold,
+    );
   }
 
   Widget _body(LibraryState state, LibraryController controller) {
     return switch (state.status) {
       LibraryStatus.loading => LoadingView(
+        showSkeleton: true,
         message: context.patramText(
           english: 'Opening your library…',
           hindi: 'आपकी लाइब्रेरी खोली जा रही है…',
@@ -216,11 +270,18 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     required bool isGrid,
     required LibraryController controller,
   }) {
-    return LibraryDocumentCard(
-      document: document,
-      isGrid: isGrid,
-      onOpen: () => _openDocument(document, controller),
-      onAction: (action) => _handleAction(action, document, controller),
+    return RepaintBoundary(
+      key: ValueKey(document.documentId),
+      child: LibraryDocumentCard(
+        document: document,
+        isGrid: isGrid,
+        selected: _selectedDocumentIds.contains(document.documentId),
+        onOpen: () => _selectedDocumentIds.isEmpty
+            ? _openDocument(document, controller)
+            : _toggleSelection(document.documentId),
+        onLongPress: () => _toggleSelection(document.documentId),
+        onAction: (action) => _handleAction(action, document, controller),
+      ),
     );
   }
 
@@ -242,6 +303,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   ) async {
     try {
       switch (action) {
+        case LibraryDocumentAction.share:
+          await ref
+              .read(imageExportRepositoryProvider)
+              .shareDocumentImages(document);
         case LibraryDocumentAction.rename:
           final title = await _requestTitle(document.title);
           if (title != null) {
@@ -270,6 +335,108 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         );
       }
     }
+  }
+
+  void _toggleSelection(String documentId) {
+    setState(() {
+      if (!_selectedDocumentIds.add(documentId)) {
+        _selectedDocumentIds.remove(documentId);
+      }
+    });
+  }
+
+  void _clearSelection() {
+    setState(_selectedDocumentIds.clear);
+  }
+
+  void _selectAll(List<LibraryDocument> documents) {
+    setState(() {
+      _selectedDocumentIds.addAll(
+        documents.map((document) => document.documentId),
+      );
+    });
+  }
+
+  List<LibraryDocument> _selectedDocuments(LibraryState state) {
+    return state.documents
+        .where((document) => _selectedDocumentIds.contains(document.documentId))
+        .toList(growable: false);
+  }
+
+  Future<void> _shareSelected(LibraryState state) async {
+    final documents = _selectedDocuments(state);
+    if (documents.isEmpty) {
+      return;
+    }
+    try {
+      await ref
+          .read(imageExportRepositoryProvider)
+          .shareDocumentsImages(documents);
+      if (mounted) {
+        _clearSelection();
+      }
+    } on Object {
+      _showMutationFailure(
+        english: 'The selected documents could not be shared.',
+        hindi: 'चुने गए दस्तावेज़ साझा नहीं किए जा सके।',
+      );
+    }
+  }
+
+  Future<void> _favoriteSelected(
+    LibraryState state,
+    LibraryController controller,
+  ) async {
+    final documents = _selectedDocuments(state);
+    try {
+      for (final document in documents.where(
+        (document) => !document.isFavorite,
+      )) {
+        await controller.toggleFavorite(document);
+      }
+      if (mounted) {
+        _clearSelection();
+      }
+    } on Object {
+      _showMutationFailure(
+        english: 'Favorites could not be updated.',
+        hindi: 'पसंदीदा दस्तावेज़ अपडेट नहीं किए जा सके।',
+      );
+    }
+  }
+
+  Future<void> _deleteSelected(
+    LibraryState state,
+    LibraryController controller,
+  ) async {
+    final documents = _selectedDocuments(state);
+    if (documents.isEmpty || !await _confirmBulkDelete(documents.length)) {
+      return;
+    }
+    try {
+      for (final document in documents) {
+        await controller.delete(document.documentId);
+      }
+      if (mounted) {
+        _clearSelection();
+      }
+    } on Object {
+      _showMutationFailure(
+        english: 'The selected documents could not be deleted.',
+        hindi: 'चुने गए दस्तावेज़ हटाए नहीं जा सके।',
+      );
+    }
+  }
+
+  void _showMutationFailure({required String english, required String hindi}) {
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(context.patramText(english: english, hindi: hindi)),
+      ),
+    );
   }
 
   Future<String?> _requestTitle(String initial) async {
@@ -359,6 +526,87 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           ),
         ) ??
         false;
+  }
+
+  Future<bool> _confirmBulkDelete(int count) async {
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(
+              context.patramText(
+                english: 'Delete $count documents?',
+                hindi: '$count दस्तावेज़ हटाएँ?',
+              ),
+            ),
+            content: Text(
+              context.patramText(
+                english:
+                    'The selected documents will move to Trash and can be restored for 30 days.',
+                hindi:
+                    'चुने गए दस्तावेज़ ट्रैश में चले जाएँगे और 30 दिनों तक वापस लाए जा सकेंगे।',
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(false),
+                child: Text(
+                  context.patramText(english: 'Cancel', hindi: 'रद्द करें'),
+                ),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(true),
+                child: Text(
+                  context.patramText(english: 'Delete', hindi: 'हटाएँ'),
+                ),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+}
+
+class _SelectionActions extends StatelessWidget {
+  const _SelectionActions({
+    required this.onShare,
+    required this.onFavorite,
+    required this.onDelete,
+  });
+
+  final VoidCallback onShare;
+  final VoidCallback onFavorite;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          OutlinedButton.icon(
+            onPressed: onShare,
+            icon: const Icon(Icons.share_outlined),
+            label: Text(
+              context.patramText(english: 'Share', hindi: 'साझा करें'),
+            ),
+          ),
+          const SizedBox(width: AppSpacing.xs),
+          OutlinedButton.icon(
+            onPressed: onFavorite,
+            icon: const Icon(Icons.star_outline_rounded),
+            label: Text(
+              context.patramText(english: 'Favorite', hindi: 'पसंदीदा'),
+            ),
+          ),
+          const SizedBox(width: AppSpacing.xs),
+          OutlinedButton.icon(
+            onPressed: onDelete,
+            icon: const Icon(Icons.delete_outline_rounded),
+            label: Text(context.patramText(english: 'Delete', hindi: 'हटाएँ')),
+          ),
+        ],
+      ),
+    );
   }
 }
 

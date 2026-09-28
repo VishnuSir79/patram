@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:patram/core/diagnostics/pipeline_timing.dart';
 import 'package:patram/core/security/secure_storage.dart';
 import 'package:patram/features/document_session/data/repositories/encrypted_scan_session_recovery_repository.dart';
 import 'package:patram/features/document_session/data/repositories/memory_scan_session_repository.dart';
@@ -95,50 +96,49 @@ final documentSessionControllerProvider =
 final class DocumentSessionController extends Notifier<DocumentSessionState> {
   static const _historyLimit = 50;
 
-  late final ScanSessionRepository _repository;
-  late final ScanSessionRecoveryRepository _recoveryRepository;
-  late final PremiumAccessRepository _premiumAccess;
-  late final String Function() _createId;
-  late final CreateScanSession _createSession;
-  late final ClearScanSession _clearSession;
-  late final AddSessionPage _addPage;
-  late final RemoveSessionPage _removePage;
-  late final DuplicateSessionPage _duplicatePage;
-  late final RotateSessionPageLeft _rotateLeft;
-  late final RotateSessionPageRight _rotateRight;
-  late final ReplaceSessionPage _replacePage;
-  late final ReorderSessionPages _reorderPages;
-  late final SelectSessionPage _selectPage;
-  late final SetSessionCoverPage _setCoverPage;
-  late final RestoreSessionPageOriginal _restoreOriginal;
-  late final ApplySessionPageEnhancements _applyEnhancements;
+  final AddSessionPage _addPage = const AddSessionPage();
+  final RemoveSessionPage _removePage = const RemoveSessionPage();
+  final RotateSessionPageLeft _rotateLeft = const RotateSessionPageLeft();
+  final RotateSessionPageRight _rotateRight = const RotateSessionPageRight();
+  final ReplaceSessionPage _replacePage = const ReplaceSessionPage();
+  final ReorderSessionPages _reorderPages = const ReorderSessionPages();
+  final SelectSessionPage _selectPage = const SelectSessionPage();
+  final SetSessionCoverPage _setCoverPage = const SetSessionCoverPage();
+  final RestoreSessionPageOriginal _restoreOriginal =
+      const RestoreSessionPageOriginal();
+  final ApplySessionPageEnhancements _applyEnhancements =
+      const ApplySessionPageEnhancements();
 
   final List<ScanSession?> _undoHistory = [];
   final List<ScanSession?> _redoHistory = [];
+  Future<void> _persistenceTail = Future<void>.value();
+
+  ScanSessionRepository get _repository =>
+      ref.read(scanSessionRepositoryProvider);
+
+  ScanSessionRecoveryRepository get _recoveryRepository =>
+      ref.read(scanSessionRecoveryRepositoryProvider);
+
+  PremiumAccessRepository get _premiumAccess =>
+      ref.read(premiumAccessRepositoryProvider);
+
+  String Function() get _createId => ref.read(documentSessionIdFactoryProvider);
+
+  CreateScanSession get _createSession =>
+      CreateScanSession(_createId, ref.read(documentSessionClockProvider));
+
+  ClearScanSession get _clearSession => ClearScanSession(_repository);
+
+  DuplicateSessionPage get _duplicatePage => DuplicateSessionPage(_createId);
 
   @override
   DocumentSessionState build() {
-    _repository = ref.watch(scanSessionRepositoryProvider);
-    _recoveryRepository = ref.watch(scanSessionRecoveryRepositoryProvider);
-    _premiumAccess = ref.watch(premiumAccessRepositoryProvider);
-    _createId = ref.watch(documentSessionIdFactoryProvider);
-    _createSession = CreateScanSession(
-      _createId,
-      ref.watch(documentSessionClockProvider),
-    );
-    _clearSession = ClearScanSession(_repository);
-    _addPage = const AddSessionPage();
-    _removePage = const RemoveSessionPage();
-    _duplicatePage = DuplicateSessionPage(_createId);
-    _rotateLeft = const RotateSessionPageLeft();
-    _rotateRight = const RotateSessionPageRight();
-    _replacePage = const ReplaceSessionPage();
-    _reorderPages = const ReorderSessionPages();
-    _selectPage = const SelectSessionPage();
-    _setCoverPage = const SetSessionCoverPage();
-    _restoreOriginal = const RestoreSessionPageOriginal();
-    _applyEnhancements = const ApplySessionPageEnhancements();
-    final active = _repository.readActive();
+    final repository = ref.watch(scanSessionRepositoryProvider);
+    ref.watch(scanSessionRecoveryRepositoryProvider);
+    ref.watch(premiumAccessRepositoryProvider);
+    ref.watch(documentSessionIdFactoryProvider);
+    ref.watch(documentSessionClockProvider);
+    final active = repository.readActive();
     if (active == null) {
       unawaited(Future<void>.microtask(_recover));
     }
@@ -158,7 +158,11 @@ final class DocumentSessionController extends Notifier<DocumentSessionState> {
     int pageLimit = ScanSession.maximumPages,
   }) async {
     try {
-      final entitlement = await _premiumAccess.read();
+      final entitlement = await PipelineTiming.measure(
+        'document_session.entitlement_read',
+        _premiumAccess.read,
+        pageCount: pages.length,
+      );
       final authorizedLimit = entitlement.allows(PremiumFeature.unlimitedPages)
           ? ScanSession.unlimitedPages
           : ScanSession.maximumPages;
@@ -168,14 +172,22 @@ final class DocumentSessionController extends Notifier<DocumentSessionState> {
           code: 'premium_unlimited_pages_required',
         );
       }
-      final created = _createSession(
-        pages: pages,
-        scanMode: scanMode,
-        pageLimit: pageLimit,
+      final created = PipelineTiming.measureSync(
+        'document_session.page_model_creation',
+        () => _createSession(
+          pages: pages,
+          scanMode: scanMode,
+          pageLimit: pageLimit,
+        ),
+        pageCount: pages.length,
       );
       _undoHistory.clear();
       _redoHistory.clear();
-      _repository.saveActive(created);
+      PipelineTiming.measureSync<void>(
+        'document_session.repository_save_draft',
+        () => _repository.saveActive(created),
+        pageCount: pages.length,
+      );
       state = DocumentSessionState(
         session: created,
         canUndo: false,
@@ -183,9 +195,21 @@ final class DocumentSessionController extends Notifier<DocumentSessionState> {
         failure: null,
         revision: state.revision + 1,
       );
-      final session = await _recoveryRepository.secureImages(created);
-      _repository.saveActive(session);
-      await _recoveryRepository.save(session);
+      final session = await PipelineTiming.measure(
+        'document_session.secure_images',
+        () => _recoveryRepository.secureImages(created),
+        pageCount: pages.length,
+      );
+      PipelineTiming.measureSync<void>(
+        'document_session.repository_save_secured',
+        () => _repository.saveActive(session),
+        pageCount: pages.length,
+      );
+      await PipelineTiming.measure<void>(
+        'document_session.recovery_save',
+        () => _enqueueRecovery(() => _recoveryRepository.save(session)),
+        pageCount: pages.length,
+      );
       state = state.copyWith(
         session: session,
         clearFailure: true,
@@ -245,7 +269,7 @@ final class DocumentSessionController extends Notifier<DocumentSessionState> {
       );
       updated = await _recoveryRepository.secureImages(updated);
       _repository.saveActive(updated);
-      await _recoveryRepository.save(updated);
+      await _enqueueRecovery(() => _recoveryRepository.save(updated));
       state = state.copyWith(session: updated, revision: state.revision + 1);
     } on DocumentSessionFailure catch (failure) {
       _setFailure(failure);
@@ -352,7 +376,7 @@ final class DocumentSessionController extends Notifier<DocumentSessionState> {
     try {
       final secured = await _recoveryRepository.secureImages(updated);
       _repository.saveActive(secured);
-      await _recoveryRepository.save(secured);
+      await _enqueueRecovery(() => _recoveryRepository.save(secured));
       state = state.copyWith(
         session: secured,
         clearFailure: true,
@@ -368,6 +392,19 @@ final class DocumentSessionController extends Notifier<DocumentSessionState> {
     }
   }
 
+  /// Waits until every approved page mutation is durably encrypted.
+  Future<ScanSession> persistCurrentSession() async {
+    final session = state.session;
+    if (session == null || session.pages.isEmpty) {
+      throw const DocumentSessionFailure(
+        kind: DocumentSessionFailureKind.missingSession,
+        code: 'document_session_not_found',
+      );
+    }
+    await _enqueueRecovery(() => _recoveryRepository.save(session));
+    return state.session ?? session;
+  }
+
   /// Clears the active page collection as an undoable action.
   void clearSession() {
     final current = state.session;
@@ -377,7 +414,7 @@ final class DocumentSessionController extends Notifier<DocumentSessionState> {
     _recordUndo(current);
     _redoHistory.clear();
     _clearSession();
-    unawaited(_recoveryRepository.clear());
+    _persistUnobserved(_enqueueRecovery(_recoveryRepository.clear));
     state = state.copyWith(
       clearSession: true,
       canUndo: true,
@@ -464,7 +501,7 @@ final class DocumentSessionController extends Notifier<DocumentSessionState> {
   void _restoreSnapshot(ScanSession? snapshot) {
     if (snapshot == null) {
       _repository.clearActive();
-      unawaited(_recoveryRepository.clear());
+      _persistUnobserved(_enqueueRecovery(_recoveryRepository.clear));
     } else {
       _repository.saveActive(snapshot);
       _persistLater(snapshot);
@@ -545,11 +582,24 @@ final class DocumentSessionController extends Notifier<DocumentSessionState> {
   }
 
   void _persistLater(ScanSession session) {
-    unawaited(
-      _recoveryRepository.save(session).onError((_, _) {
-        return;
-      }),
+    _persistUnobserved(
+      _enqueueRecovery(() => _recoveryRepository.save(session)),
     );
+  }
+
+  void _persistUnobserved(Future<void> operation) {
+    unawaited(
+      operation.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+    );
+  }
+
+  Future<void> _enqueueRecovery(Future<void> Function() operation) {
+    final queued = _persistenceTail.then((_) => operation());
+    _persistenceTail = queued.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return queued;
   }
 }
 

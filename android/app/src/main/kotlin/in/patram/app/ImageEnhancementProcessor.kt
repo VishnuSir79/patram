@@ -5,9 +5,7 @@ import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.pow
 import org.opencv.core.Core
-import org.opencv.core.CvType
 import org.opencv.core.Mat
 import org.opencv.core.MatOfByte
 import org.opencv.core.MatOfInt
@@ -41,14 +39,15 @@ internal data class EnhancementRecipe(
     }
 }
 
-internal enum class EnhancementFilter {
-    ORIGINAL,
-    AUTO,
-    MAGIC_COLOR,
-    COLOR,
-    BLACK_AND_WHITE,
-    GRAYSCALE,
-    PHOTO;
+internal enum class EnhancementFilter(val channelValue: String) {
+    ORIGINAL("original"),
+    AUTO("auto"),
+    MAGIC_COLOR("magicColor"),
+    COLOR("color"),
+    BLACK_AND_WHITE("blackAndWhite"),
+    GRAYSCALE("grayscale"),
+    PHOTO("photo"),
+    ULTRA("ultra");
 
     companion object {
         fun fromChannel(value: String): EnhancementFilter = when (value) {
@@ -59,21 +58,24 @@ internal enum class EnhancementFilter {
             "blackAndWhite" -> BLACK_AND_WHITE
             "grayscale" -> GRAYSCALE
             "photo" -> PHOTO
+            "ultra" -> ULTRA
             else -> throw IllegalArgumentException("Unknown enhancement filter.")
         }
     }
 }
 
+/**
+ * Stable method-channel facade for Scanner Engine V3.
+ * Preview and export invoke the same full-resolution renderer; preview is only
+ * downsampled after rendering for transport to Flutter.
+ */
 internal class ImageEnhancementProcessor(cacheDirectory: File) {
+    private val engine = ScannerEnhancementEngineV3()
     private val outputDirectory = File(cacheDirectory, "enhancements").also { directory ->
         check(directory.exists() || directory.mkdirs())
     }
     private val outputSequence = AtomicInteger()
     private val uncommittedOutputs = Collections.synchronizedSet(mutableSetOf<String>())
-
-    init {
-        Core.setUseOptimized(true)
-    }
 
     fun renderPreview(
         path: String,
@@ -81,25 +83,58 @@ internal class ImageEnhancementProcessor(cacheDirectory: File) {
         recipe: EnhancementRecipe,
         maximumDimension: Int,
     ): Map<String, Any> {
-        require(maximumDimension in MINIMUM_PREVIEW_DIMENSION..MAXIMUM_PREVIEW_DIMENSION)
+        DocumentVisionProcessor.ensureOpenCv()
         val source = Imgcodecs.imread(path, Imgcodecs.IMREAD_COLOR)
         require(!source.empty())
-        val bounded = boundedResize(source, maximumDimension)
-        val enhanced = enhance(bounded, filter, recipe)
+        return try {
+            renderCachedPreview(source, filter, recipe, maximumDimension)
+        } finally {
+            source.release()
+        }
+    }
+
+    internal fun renderCachedPreview(
+        source: Mat,
+        filter: EnhancementFilter,
+        recipe: EnhancementRecipe,
+        maximumDimension: Int,
+        captureDebugOutput: Boolean = false,
+    ): Map<String, Any> {
+        require(!source.empty())
+        require(maximumDimension in MINIMUM_PREVIEW_DIMENSION..MAXIMUM_PREVIEW_DIMENSION)
+        val oriented = applyDeskew(source, recipe.deskewDegrees)
+        val processed = engine.render(oriented, filter, recipe)
+        val bounded = boundedResize(processed.image, maximumDimension)
         val encoded = MatOfByte()
         val parameters = MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, PREVIEW_JPEG_QUALITY)
         return try {
-            check(Imgcodecs.imencode(".jpg", enhanced, encoded, parameters))
-            mapOf(
-                "bytes" to encoded.toArray(),
-                "hardwareAccelerated" to false,
-            )
+            check(Imgcodecs.imencode(".jpg", bounded, encoded, parameters))
+            HashMap<String, Any>().apply {
+                put("bytes", encoded.toArray())
+                put("pipeline", processed.pipelineId)
+                put("hardwareAccelerated", false)
+                if (captureDebugOutput) {
+                    put("debugBytes", encodeOutput(processed.image, filter))
+                }
+            }
         } finally {
             parameters.release()
             encoded.release()
-            enhanced.release()
-            if (bounded !== source) bounded.release()
-            source.release()
+            if (bounded !== processed.image) bounded.release()
+            processed.image.release()
+            if (oriented !== source) oriented.release()
+        }
+    }
+
+    private fun encodeOutput(image: Mat, filter: EnhancementFilter): ByteArray {
+        val encoded = MatOfByte()
+        val parameters = outputEncodingParameters(filter)
+        return try {
+            check(Imgcodecs.imencode(".jpg", image, encoded, parameters))
+            encoded.toArray()
+        } finally {
+            parameters.release()
+            encoded.release()
         }
     }
 
@@ -108,29 +143,60 @@ internal class ImageEnhancementProcessor(cacheDirectory: File) {
         filter: EnhancementFilter,
         recipe: EnhancementRecipe,
     ): Map<String, Any> {
+        DocumentVisionProcessor.ensureOpenCv()
         val source = Imgcodecs.imread(path, Imgcodecs.IMREAD_COLOR)
         require(!source.empty())
-        val enhanced = enhance(source, filter, recipe)
-        val parameters = MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, OUTPUT_JPEG_QUALITY)
+        val oriented = applyDeskew(source, recipe.deskewDegrees)
+        val processingStarted = System.nanoTime()
+        val processed = engine.render(oriented, filter, recipe)
+        val processingTimeMs = (System.nanoTime() - processingStarted) /
+            NANOSECONDS_PER_MILLISECOND
+        val parameters = outputEncodingParameters(filter)
         val output = File(
             outputDirectory,
             "patram-enhanced-${System.currentTimeMillis()}-${outputSequence.incrementAndGet()}.jpg",
         )
         return try {
             check(!output.exists())
-            check(Imgcodecs.imwrite(output.path, enhanced, parameters))
+            check(Imgcodecs.imwrite(output.path, processed.image, parameters))
             uncommittedOutputs.add(output.canonicalPath)
             mapOf(
                 "path" to output.path,
-                "width" to enhanced.cols(),
-                "height" to enhanced.rows(),
+                "width" to processed.image.cols(),
+                "height" to processed.image.rows(),
+                "pipeline" to processed.pipelineId,
                 "hardwareAccelerated" to false,
+                "diagnostics" to mapOf(
+                    "sourceWidth" to source.cols(),
+                    "sourceHeight" to source.rows(),
+                    "outputWidth" to processed.image.cols(),
+                    "outputHeight" to processed.image.rows(),
+                    "processingTimeMs" to processingTimeMs,
+                    "fullResolution" to true,
+                    "previewAndExportPipelineUnified" to true,
+                    "engine" to ENGINE_VERSION,
+                ),
             )
         } finally {
             parameters.release()
-            enhanced.release()
+            processed.image.release()
+            if (oriented !== source) oriented.release()
             source.release()
         }
+    }
+
+    internal fun diagnostics(
+        source: Mat,
+        magicRecipe: EnhancementRecipe,
+        ultraRecipe: EnhancementRecipe,
+    ): V3EnhancementDiagnostics {
+        require(!source.empty())
+        return engine.diagnostics(source, magicRecipe, ultraRecipe)
+    }
+
+    internal fun renderOcrInput(source: Mat): Mat {
+        require(!source.empty())
+        return engine.renderOcrInput(source)
     }
 
     fun discardOutput(path: String): Boolean {
@@ -151,213 +217,32 @@ internal class ImageEnhancementProcessor(cacheDirectory: File) {
         return uncommittedOutputs.remove(output.path)
     }
 
-    private fun enhance(
-        source: Mat,
-        filter: EnhancementFilter,
-        recipe: EnhancementRecipe,
-    ): Mat {
-        val oriented = applyDeskew(source, recipe.deskewDegrees)
-        return try {
-            when (filter) {
-                EnhancementFilter.ORIGINAL -> oriented.clone()
-                EnhancementFilter.BLACK_AND_WHITE -> blackAndWhite(oriented, recipe)
-                EnhancementFilter.GRAYSCALE -> grayscale(oriented, recipe)
-                EnhancementFilter.AUTO,
-                EnhancementFilter.MAGIC_COLOR,
-                EnhancementFilter.COLOR,
-                EnhancementFilter.PHOTO,
-                -> color(oriented, recipe)
+    fun close() {
+        synchronized(uncommittedOutputs) {
+            uncommittedOutputs.forEach { path ->
+                val output = File(path)
+                if (output.parentFile == outputDirectory && output.isFile) {
+                    output.delete()
+                }
             }
-        } finally {
-            if (oriented !== source) oriented.release()
+            uncommittedOutputs.clear()
         }
-    }
-
-    private fun color(source: Mat, recipe: EnhancementRecipe): Mat {
-        val denoised = reduceColorNoise(source, recipe.noiseReduction)
-        val lab = Mat()
-        val channels = mutableListOf<Mat>()
-        Imgproc.cvtColor(denoised, lab, Imgproc.COLOR_BGR2Lab)
-        Core.split(lab, channels)
-        val luminance = enhanceLuminance(channels[0], recipe)
-        channels[0].release()
-        channels[0] = luminance
-        Core.merge(channels, lab)
-        val result = Mat()
-        Imgproc.cvtColor(lab, result, Imgproc.COLOR_Lab2BGR)
-        channels.forEach(Mat::release)
-        lab.release()
-        if (denoised !== source) denoised.release()
-        applySaturation(result, recipe.colorSaturation)
-        return sharpen(result, recipe.sharpening)
-    }
-
-    private fun grayscale(source: Mat, recipe: EnhancementRecipe): Mat {
-        val gray = Mat()
-        Imgproc.cvtColor(source, gray, Imgproc.COLOR_BGR2GRAY)
-        val denoised = reduceMonochromeNoise(gray, recipe.noiseReduction)
-        if (denoised !== gray) gray.release()
-        val enhanced = enhanceLuminance(denoised, recipe)
-        denoised.release()
-        return sharpen(enhanced, recipe.sharpening)
-    }
-
-    private fun blackAndWhite(source: Mat, recipe: EnhancementRecipe): Mat {
-        val gray = grayscale(source, recipe)
-        val binary = Mat()
-        val smallestDimension = minOf(gray.cols(), gray.rows())
-        val proposedBlockSize = max(31, (smallestDimension / 32) or 1)
-        val blockSize = proposedBlockSize.coerceAtMost(81)
-        Imgproc.adaptiveThreshold(
-            gray,
-            binary,
-            255.0,
-            Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
-            Imgproc.THRESH_BINARY,
-            blockSize,
-            8.0 - (recipe.backgroundWhitening * 3.0),
-        )
-        gray.release()
-        return binary
-    }
-
-    private fun enhanceLuminance(
-        source: Mat,
-        recipe: EnhancementRecipe,
-    ): Mat {
-        var current = source.clone()
-        val normalizationStrength = max(recipe.shadowRemoval, recipe.backgroundWhitening)
-        if (normalizationStrength > MINIMUM_EFFECT_STRENGTH) {
-            val background = Mat()
-            val normalized = Mat()
-            val blended = Mat()
-            val smallestDimension = minOf(source.cols(), source.rows())
-            val kernelSize = ((smallestDimension / 18).coerceIn(31, 151)) or 1
-            Imgproc.GaussianBlur(
-                current,
-                background,
-                Size(kernelSize.toDouble(), kernelSize.toDouble()),
-                0.0,
-            )
-            Core.max(background, Scalar(1.0), background)
-            Core.divide(current, background, normalized, 240.0)
-            Core.addWeighted(
-                current,
-                1.0 - normalizationStrength,
-                normalized,
-                normalizationStrength,
-                0.0,
-                blended,
-            )
-            current.release()
-            current = blended
-            normalized.release()
-            background.release()
-        }
-        if (recipe.adaptiveContrast > MINIMUM_EFFECT_STRENGTH) {
-            val contrasted = Mat()
-            val clahe = Imgproc.createCLAHE(
-                1.0 + (recipe.adaptiveContrast * 2.4),
-                Size(8.0, 8.0),
-            )
-            try {
-                clahe.apply(current, contrasted)
-            } finally {
-                clahe.collectGarbage()
-            }
-            current.release()
-            current = contrasted
-        }
-        val toned = applyToneCurve(current, recipe)
-        current.release()
-        return toned
-    }
-
-    private fun applyToneCurve(source: Mat, recipe: EnhancementRecipe): Mat {
-        val values = ByteArray(TONE_VALUE_COUNT)
-        for (index in values.indices) {
-            val input = index / 255.0
-            val lifted = input +
-                (recipe.shadowRemoval * 0.12 * (1.0 - input).pow(2.0))
-            val recovered = lifted -
-                (recipe.highlightRecovery * 0.08 * lifted.pow(2.0))
-            val gamma = 1.0 - (recipe.adaptiveBrightness * 0.25)
-            var output = recovered.coerceIn(0.0, 1.0).pow(gamma)
-            if (output > 0.5) {
-                output += recipe.backgroundWhitening * 0.55 * (1.0 - output)
-            }
-            values[index] = (output.coerceIn(0.0, 1.0) * 255.0).toInt().toByte()
-        }
-        val lookup = Mat(1, TONE_VALUE_COUNT, CvType.CV_8UC1)
-        val result = Mat()
-        return try {
-            lookup.put(0, 0, values)
-            Core.LUT(source, lookup, result)
-            result
-        } finally {
-            lookup.release()
-        }
-    }
-
-    private fun reduceColorNoise(source: Mat, strength: Double): Mat {
-        if (strength <= MINIMUM_EFFECT_STRENGTH) return source
-        val result = Mat()
-        val sigma = 18.0 + (strength * 24.0)
-        Imgproc.bilateralFilter(source, result, 5, sigma, sigma)
-        return result
-    }
-
-    private fun reduceMonochromeNoise(source: Mat, strength: Double): Mat {
-        if (strength <= MINIMUM_EFFECT_STRENGTH) return source
-        return Mat().also { result -> Imgproc.medianBlur(source, result, 3) }
-    }
-
-    private fun applySaturation(image: Mat, strength: Double) {
-        if (strength <= MINIMUM_EFFECT_STRENGTH) return
-        val hsv = Mat()
-        val channels = mutableListOf<Mat>()
-        Imgproc.cvtColor(image, hsv, Imgproc.COLOR_BGR2HSV)
-        Core.split(hsv, channels)
-        Core.multiply(
-            channels[1],
-            Scalar(1.0 + (strength * 0.35)),
-            channels[1],
-        )
-        Core.merge(channels, hsv)
-        Imgproc.cvtColor(hsv, image, Imgproc.COLOR_HSV2BGR)
-        channels.forEach(Mat::release)
-        hsv.release()
-    }
-
-    private fun sharpen(source: Mat, strength: Double): Mat {
-        if (strength <= MINIMUM_EFFECT_STRENGTH) return source
-        val blurred = Mat()
-        val result = Mat()
-        Imgproc.GaussianBlur(source, blurred, Size(3.0, 3.0), 0.0)
-        Core.addWeighted(
-            source,
-            1.0 + (strength * 0.65),
-            blurred,
-            -(strength * 0.65),
-            0.0,
-            result,
-        )
-        blurred.release()
-        source.release()
-        return result
     }
 
     private fun applyDeskew(source: Mat, degrees: Double): Mat {
         if (abs(degrees) <= MINIMUM_DESKEW_DEGREES) return source
-        val center = Point(source.cols() / 2.0, source.rows() / 2.0)
-        val transform = Imgproc.getRotationMatrix2D(center, degrees, 1.0)
+        val transform = Imgproc.getRotationMatrix2D(
+            Point(source.cols() / 2.0, source.rows() / 2.0),
+            degrees,
+            1.0,
+        )
         val result = Mat()
         return try {
             Imgproc.warpAffine(
                 source,
                 result,
                 transform,
-                Size(source.cols().toDouble(), source.rows().toDouble()),
+                source.size(),
                 Imgproc.INTER_CUBIC,
                 Core.BORDER_REPLICATE,
                 Scalar.all(255.0),
@@ -387,13 +272,35 @@ internal class ImageEnhancementProcessor(cacheDirectory: File) {
         }
     }
 
+    private fun outputEncodingParameters(filter: EnhancementFilter): MatOfInt {
+        val quality = when (filter) {
+            EnhancementFilter.BLACK_AND_WHITE,
+            EnhancementFilter.GRAYSCALE,
+            -> MONOCHROME_OUTPUT_JPEG_QUALITY
+            EnhancementFilter.ULTRA -> ULTRA_OUTPUT_JPEG_QUALITY
+            EnhancementFilter.PHOTO,
+            EnhancementFilter.COLOR,
+            -> COLOR_OUTPUT_JPEG_QUALITY
+            else -> OUTPUT_JPEG_QUALITY
+        }
+        return MatOfInt(
+            Imgcodecs.IMWRITE_JPEG_QUALITY,
+            quality,
+            Imgcodecs.IMWRITE_JPEG_OPTIMIZE,
+            1,
+        )
+    }
+
     private companion object {
+        const val ENGINE_VERSION = "patram-scanner-v3"
         const val MINIMUM_PREVIEW_DIMENSION = 64
         const val MAXIMUM_PREVIEW_DIMENSION = 1600
         const val PREVIEW_JPEG_QUALITY = 88
         const val OUTPUT_JPEG_QUALITY = 92
-        const val TONE_VALUE_COUNT = 256
-        const val MINIMUM_EFFECT_STRENGTH = 0.001
+        const val COLOR_OUTPUT_JPEG_QUALITY = 93
+        const val ULTRA_OUTPUT_JPEG_QUALITY = 94
+        const val MONOCHROME_OUTPUT_JPEG_QUALITY = 89
+        const val NANOSECONDS_PER_MILLISECOND = 1_000_000.0
         const val MINIMUM_DESKEW_DEGREES = 0.01
     }
 }

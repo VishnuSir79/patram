@@ -28,6 +28,7 @@ final class ScannerState {
     required this.batch,
     this.session,
     this.liveDetection,
+    this.autoCaptureCountdown,
     this.cropDraft,
     this.focusPoint,
     this.failure,
@@ -40,6 +41,7 @@ final class ScannerState {
       batch = ScanBatch.empty(maximumPages: maximumPages),
       session = null,
       liveDetection = null,
+      autoCaptureCountdown = null,
       cropDraft = null,
       focusPoint = null,
       failure = null;
@@ -52,6 +54,11 @@ final class ScannerState {
 
   /// Most recent stabilized live boundary proposal.
   final DocumentDetection? liveDetection;
+
+  /// Seconds remaining before a stable document is captured automatically.
+  ///
+  /// A null value means that the live document is not stable enough yet.
+  final int? autoCaptureCountdown;
 
   /// Original-preserving manual crop state.
   final CropReviewDraft? cropDraft;
@@ -81,6 +88,7 @@ final class ScannerState {
     ScannerStatus? status,
     Object? session = _unchanged,
     Object? liveDetection = _unchanged,
+    Object? autoCaptureCountdown = _unchanged,
     Object? cropDraft = _unchanged,
     ScanBatch? batch,
     Object? focusPoint = _unchanged,
@@ -95,6 +103,9 @@ final class ScannerState {
       liveDetection: liveDetection == _unchanged
           ? this.liveDetection
           : liveDetection as DocumentDetection?,
+      autoCaptureCountdown: autoCaptureCountdown == _unchanged
+          ? this.autoCaptureCountdown
+          : autoCaptureCountdown as int?,
       cropDraft: cropDraft == _unchanged
           ? this.cropDraft
           : cropDraft as CropReviewDraft?,

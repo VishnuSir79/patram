@@ -1,8 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:patram/core/diagnostics/pipeline_timing.dart';
+import 'package:patram/features/developer_scanner_lab/presentation/pages/developer_scanner_lab.dart';
 import 'package:patram/features/document_session/domain/entities/scan_session.dart';
 import 'package:patram/features/document_session/domain/entities/session_image.dart';
 import 'package:patram/features/document_session/domain/entities/session_page.dart';
@@ -16,7 +19,9 @@ import 'package:patram/features/library/presentation/pages/trash_page.dart';
 import 'package:patram/features/library/presentation/providers/library_provider.dart';
 import 'package:patram/features/ocr/presentation/pages/ocr_progress_page.dart';
 import 'package:patram/features/ocr/presentation/providers/ocr_provider.dart';
+import 'package:patram/features/ocr_editor/domain/entities/ocr_editable_document.dart';
 import 'package:patram/features/ocr_editor/presentation/pages/ocr_editor_page.dart';
+import 'package:patram/features/ocr_editor/presentation/providers/ocr_editor_provider.dart';
 import 'package:patram/features/pdf/domain/entities/pdf_export.dart';
 import 'package:patram/features/pdf/presentation/pages/pdf_export_page.dart';
 import 'package:patram/features/pdf/presentation/pages/pdf_merge_page.dart';
@@ -172,29 +177,51 @@ final routerProvider = Provider<GoRouter>((ref) {
                   }
                   return;
                 }
-                final inputs = pages
-                    .map(_sessionInputFromPreparedPage)
-                    .toList(growable: false);
+                final inputs = PipelineTiming.measureSync(
+                  'scanner.handoff.page_model_input_creation',
+                  () => pages
+                      .map(_sessionInputFromPreparedPage)
+                      .toList(growable: false),
+                  pageCount: pages.length,
+                );
                 final controller = ref.read(
                   documentSessionControllerProvider.notifier,
                 );
                 if (intent.appendToExisting) {
-                  await controller.appendPages(inputs);
+                  await PipelineTiming.measure<void>(
+                    'scanner.handoff.append_document_session',
+                    () => controller.appendPages(inputs),
+                    pageCount: inputs.length,
+                  );
                   if (context.mounted) {
                     context.pop();
                   }
                 } else if (intent.replaceExisting && inputs.length == 1) {
-                  await controller.replaceCurrentPage(inputs.single);
+                  await PipelineTiming.measure<void>(
+                    'scanner.handoff.replace_document_page',
+                    () => controller.replaceCurrentPage(inputs.single),
+                    pageCount: inputs.length,
+                  );
                   if (context.mounted) {
                     context.pop();
                   }
                 } else {
-                  await controller.startSession(
-                    inputs,
-                    pageLimit: intent.pageLimit,
+                  await PipelineTiming.measure<void>(
+                    'scanner.handoff.start_document_session',
+                    () => controller.startSession(
+                      inputs,
+                      pageLimit: intent.pageLimit,
+                    ),
+                    pageCount: inputs.length,
                   );
                   if (context.mounted) {
-                    context.pushReplacementNamed(AppRoute.sessionReview.name);
+                    PipelineTiming.measureSync(
+                      'scanner.handoff.navigation_dispatch',
+                      () => context.pushReplacementNamed(
+                        AppRoute.sessionReview.name,
+                      ),
+                      pageCount: inputs.length,
+                    );
                   }
                 }
               },
@@ -223,9 +250,30 @@ final routerProvider = Provider<GoRouter>((ref) {
               extra: const _ScannerRouteIntent.replacePage(),
             );
           },
-          onContinue: (session) {
-            unawaited(ref.read(ocrControllerProvider.notifier).start(session));
-            context.pushNamed(AppRoute.ocr.name);
+          onContinue: (session) async {
+            try {
+              final persisted = await ref
+                  .read(documentSessionControllerProvider.notifier)
+                  .persistCurrentSession();
+              await ref
+                  .read(libraryControllerProvider.notifier)
+                  .saveFromSession(persisted);
+              if (!context.mounted) {
+                return;
+              }
+              unawaited(
+                ref.read(ocrControllerProvider.notifier).start(persisted),
+              );
+              unawaited(context.pushNamed(AppRoute.ocr.name));
+            } on Object {
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Page changes could not be saved.'),
+                  ),
+                );
+              }
+            }
           },
           onUpgrade: () => context.pushNamed(AppRoute.premium.name),
         ),
@@ -238,12 +286,7 @@ final routerProvider = Provider<GoRouter>((ref) {
             context.pushNamed(AppRoute.ocrEditor.name);
           },
           onCreatePdf: () {
-            final session = ref.read(documentSessionControllerProvider).session;
-            if (session == null || session.pages.isEmpty) {
-              return;
-            }
-            ref.read(pdfExportControllerProvider.notifier).prepare(session);
-            context.pushNamed(AppRoute.pdfExport.name);
+            unawaited(_saveToHistoryAndOpenPdf(context, ref));
           },
           onBackToPages: context.pop,
           onUpgrade: () => context.pushNamed(AppRoute.premium.name),
@@ -262,7 +305,11 @@ final routerProvider = Provider<GoRouter>((ref) {
                     .read(libraryControllerProvider.notifier)
                     .saveFromOcr(document);
                 if (context.mounted) {
-                  context.goNamed(AppRoute.library.name);
+                  PipelineTiming.measureSync<void>(
+                    'library.navigation_dispatch',
+                    () => context.goNamed(AppRoute.library.name),
+                    pageCount: document.pages.length,
+                  );
                 }
               } on Object {
                 if (context.mounted) {
@@ -275,14 +322,13 @@ final routerProvider = Provider<GoRouter>((ref) {
               }
             },
             onCreatePdf: () {
-              final active = ref
-                  .read(documentSessionControllerProvider)
-                  .session;
-              if (active == null || active.pages.isEmpty) {
-                return;
-              }
-              ref.read(pdfExportControllerProvider.notifier).prepare(active);
-              context.pushNamed(AppRoute.pdfExport.name);
+              unawaited(
+                _saveToHistoryAndOpenPdf(
+                  context,
+                  ref,
+                  document: ref.read(ocrEditorControllerProvider).document,
+                ),
+              );
             },
           );
         },
@@ -327,8 +373,17 @@ final routerProvider = Provider<GoRouter>((ref) {
           onErased: () {
             context.goNamed(AppRoute.welcome.name);
           },
+          onDeveloperScannerLab: kDebugMode
+              ? () => context.push('/developer/scanner-lab')
+              : null,
         ),
       ),
+      if (kDebugMode)
+        GoRoute(
+          path: '/developer/scanner-lab',
+          name: 'developerScannerLab',
+          builder: (context, state) => const DeveloperScannerLab(),
+        ),
       GoRoute(
         path: '/settings/backup',
         name: AppRoute.encryptedBackup.name,
@@ -337,7 +392,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/premium',
         name: AppRoute.premium.name,
-        builder: (context, state) => const PremiumPage(),
+        builder: (context, state) => PremiumPage(
+          onPrivacyPolicy: () {
+            context.pushNamed(AppRoute.privacyPolicy.name);
+          },
+        ),
       ),
       GoRoute(
         path: '/pdf/merge',
@@ -504,6 +563,41 @@ void _openPremiumFeature(
   context.pushNamed(
     entitlement.allows(feature) ? destination.name : AppRoute.premium.name,
   );
+}
+
+Future<void> _saveToHistoryAndOpenPdf(
+  BuildContext context,
+  Ref ref, {
+  OcrEditableDocument? document,
+}) async {
+  final session = ref.read(documentSessionControllerProvider).session;
+  if (session == null || session.pages.isEmpty) {
+    return;
+  }
+  try {
+    final approvedText =
+        document ??
+        await ref.read(ocrEditorRepositoryProvider).load(session.sessionId);
+    await PipelineTiming.measure(
+      'library.save_before_pdf',
+      () => ref
+          .read(libraryControllerProvider.notifier)
+          .saveFromOcr(approvedText),
+      pageCount: approvedText.pages.length,
+    );
+    if (!context.mounted) {
+      return;
+    }
+    ref.read(pdfExportControllerProvider.notifier).prepare(session);
+    unawaited(context.pushNamed(AppRoute.pdfExport.name));
+  } on Object {
+    if (!context.mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('The document could not be saved.')),
+    );
+  }
 }
 
 NewSessionPage _sessionInputFromPreparedPage(PreparedPage page) {

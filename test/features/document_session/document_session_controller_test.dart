@@ -64,6 +64,49 @@ void main() {
   });
 
   test(
+    'watched dependency rebuild preserves the controller for scan handoff',
+    () async {
+      final recovery = _RecoveryRepository(null);
+      final container = ProviderContainer(
+        overrides: [
+          scanSessionRecoveryRepositoryProvider.overrideWithValue(recovery),
+          premiumAccessRepositoryProvider.overrideWithValue(
+            StaticPremiumAccessRepository(premium: false),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final subscription = container.listen(
+        documentSessionControllerProvider,
+        (_, _) {},
+        fireImmediately: true,
+      );
+      addTearDown(subscription.close);
+      final controller = container.read(
+        documentSessionControllerProvider.notifier,
+      );
+
+      container.invalidate(scanSessionRepositoryProvider);
+      await container.pump();
+
+      expect(
+        container.read(documentSessionControllerProvider.notifier),
+        same(controller),
+      );
+      await controller.startSession([_pageInput(1)]);
+
+      final repository =
+          container.read(scanSessionRepositoryProvider)
+              as MemoryScanSessionRepository;
+      expect(repository.readActive()?.pages, hasLength(1));
+      expect(
+        container.read(documentSessionControllerProvider).session?.pages,
+        hasLength(1),
+      );
+    },
+  );
+
+  test(
     'review viewport state survives provider listeners and navigation gaps',
     () {
       final container = ProviderContainer();
@@ -141,6 +184,34 @@ void main() {
     expect(session?.pageLimit, ScanSession.unlimitedPages);
   });
 
+  test('continue barrier waits for the latest page edits to persist', () async {
+    final recovery = _RecordingRecoveryRepository();
+    final container = ProviderContainer(
+      overrides: [
+        scanSessionRepositoryProvider.overrideWithValue(
+          MemoryScanSessionRepository(),
+        ),
+        scanSessionRecoveryRepositoryProvider.overrideWithValue(recovery),
+        documentSessionIdFactoryProvider.overrideWithValue(_Ids().next),
+        premiumAccessRepositoryProvider.overrideWithValue(
+          StaticPremiumAccessRepository(premium: false),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    final controller = container.read(
+      documentSessionControllerProvider.notifier,
+    );
+
+    await controller.startSession([_pageInput(1)]);
+    controller.rotateCurrentPageRight();
+    final persisted = await controller.persistCurrentSession();
+
+    expect(persisted.pages.single.rotationMetadata.quarterTurns, 1);
+    expect(recovery.saved.last.pages.single.rotationMetadata.quarterTurns, 1);
+    expect(recovery.overlappingSave, isFalse);
+  });
+
   test('restores the active document session after process death', () async {
     final page = SessionPage.fromInput(
       pageId: 'recovered-page',
@@ -196,6 +267,33 @@ final class _RecoveryRepository implements ScanSessionRecoveryRepository {
 
   @override
   Future<void> save(ScanSession session) async {}
+
+  @override
+  Future<ScanSession> secureImages(ScanSession session) async => session;
+}
+
+final class _RecordingRecoveryRepository
+    implements ScanSessionRecoveryRepository {
+  final saved = <ScanSession>[];
+  var _saving = false;
+  var overlappingSave = false;
+
+  @override
+  Future<void> clear() async {}
+
+  @override
+  Future<ScanSession?> read() async => null;
+
+  @override
+  Future<void> save(ScanSession session) async {
+    if (_saving) {
+      overlappingSave = true;
+    }
+    _saving = true;
+    await Future<void>.delayed(const Duration(milliseconds: 2));
+    saved.add(session);
+    _saving = false;
+  }
 
   @override
   Future<ScanSession> secureImages(ScanSession session) async => session;

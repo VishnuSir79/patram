@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:patram/core/diagnostics/pipeline_timing.dart';
 import 'package:patram/core/security/secure_storage.dart';
+import 'package:patram/features/document_session/domain/entities/scan_session.dart';
 import 'package:patram/features/document_session/presentation/providers/document_session_provider.dart';
 import 'package:patram/features/library/data/repositories/android_image_export_repository.dart';
 import 'package:patram/features/library/data/repositories/file_library_repository.dart';
@@ -46,16 +48,19 @@ final libraryControllerProvider =
     NotifierProvider<LibraryController, LibraryState>(LibraryController.new);
 
 final class LibraryController extends Notifier<LibraryState> {
-  late final LibraryRepository _repository;
-  late final DateTime Function() _clock;
-  late final String Function() _createId;
   final _search = const SearchLibrary();
+
+  LibraryRepository get _repository => ref.read(libraryRepositoryProvider);
+
+  DateTime Function() get _clock => ref.read(libraryClockProvider);
+
+  String Function() get _createId => ref.read(libraryIdFactoryProvider);
 
   @override
   LibraryState build() {
-    _repository = ref.watch(libraryRepositoryProvider);
-    _clock = ref.watch(libraryClockProvider);
-    _createId = ref.watch(libraryIdFactoryProvider);
+    ref.watch(libraryRepositoryProvider);
+    ref.watch(libraryClockProvider);
+    ref.watch(libraryIdFactoryProvider);
     Future<void>.microtask(refresh);
     return const LibraryState.initial();
   }
@@ -83,27 +88,67 @@ final class LibraryController extends Notifier<LibraryState> {
     if (session == null || session.sessionId != document.sessionId) {
       throw StateError('The approved scan session is unavailable.');
     }
-    final draft = LibraryDocumentDraft(
-      documentId: _createId(),
-      title: document.title.trim(),
-      createdAt: _clock(),
-      tags: const [],
-      pages: document.pages
-          .map((editablePage) {
-            final page = session.pages.firstWhere(
-              (candidate) => candidate.pageId == editablePage.pageId,
-            );
-            return LibraryPageInput(
-              pageId: page.pageId,
-              originalImage: page.originalImage,
-              approvedImage: page.currentPreviewImage,
-              rotationQuarterTurns: page.rotationMetadata.quarterTurns,
-              ocrText: editablePage.text,
-            );
-          })
-          .toList(growable: false),
+    final draft = PipelineTiming.measureSync(
+      'library.document_model_creation',
+      () => LibraryDocumentDraft(
+        documentId: document.sessionId,
+        title: document.title.trim(),
+        createdAt: _clock(),
+        tags: const [],
+        pages: document.pages
+            .map((editablePage) {
+              final page = session.pages.firstWhere(
+                (candidate) => candidate.pageId == editablePage.pageId,
+              );
+              return LibraryPageInput(
+                pageId: page.pageId,
+                originalImage: page.originalImage,
+                approvedImage: page.currentPreviewImage,
+                rotationQuarterTurns: page.rotationMetadata.quarterTurns,
+                ocrText: editablePage.text,
+              );
+            })
+            .toList(growable: false),
+      ),
+      pageCount: document.pages.length,
     );
-    return _mutate(() => _repository.create(draft));
+    return PipelineTiming.measure(
+      'library.repository_save',
+      () => _mutate(() => _repository.save(draft)),
+      pageCount: document.pages.length,
+    );
+  }
+
+  Future<LibraryDocument> saveFromSession(ScanSession session) {
+    if (session.pages.isEmpty) {
+      throw ArgumentError.value(session, 'session', 'Session has no pages.');
+    }
+    final draft = PipelineTiming.measureSync(
+      'library.scan_document_model_creation',
+      () => LibraryDocumentDraft(
+        documentId: session.sessionId,
+        title: 'Scanned Document',
+        createdAt: session.createdAt,
+        tags: const [],
+        pages: session.pages
+            .map(
+              (page) => LibraryPageInput(
+                pageId: page.pageId,
+                originalImage: page.originalImage,
+                approvedImage: page.currentPreviewImage,
+                rotationQuarterTurns: page.rotationMetadata.quarterTurns,
+                ocrText: '',
+              ),
+            )
+            .toList(growable: false),
+      ),
+      pageCount: session.pages.length,
+    );
+    return PipelineTiming.measure(
+      'library.scan_repository_save',
+      () => _mutate(() => _repository.save(draft)),
+      pageCount: session.pages.length,
+    );
   }
 
   Future<LibraryDocument> rename(String documentId, String title) {

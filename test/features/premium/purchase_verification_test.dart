@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:patram/features/premium/data/repositories/ed25519_entitlement_receipt_verifier.dart';
 import 'package:patram/features/premium/data/repositories/remote_purchase_verification_repository.dart';
 import 'package:patram/features/premium/domain/entities/premium_entitlement.dart';
+import 'package:patram/features/premium/domain/repositories/app_integrity_repository.dart';
 import 'package:patram/features/premium/domain/repositories/purchase_verification_repository.dart';
 
 void main() {
@@ -78,6 +79,7 @@ void main() {
       final fixture = await _ReceiptFixture.create();
       final repository = RemotePurchaseVerificationRepository(
         receiptVerifier: fixture.verifier,
+        appIntegrity: const _AppIntegrityRepository(),
         baseUrl: 'https://billing.patram.example/',
       );
       final purchase = BillingPurchase(
@@ -103,6 +105,19 @@ void main() {
       );
     },
   );
+}
+
+final class _AppIntegrityRepository implements AppIntegrityRepository {
+  const _AppIntegrityRepository();
+
+  @override
+  bool get isConfigured => true;
+
+  @override
+  Future<void> prepare() async {}
+
+  @override
+  Future<String> requestToken(String requestHash) async => 'integrity-token';
 }
 
 String _hash(String character) => List.filled(64, character).join();

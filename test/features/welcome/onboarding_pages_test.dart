@@ -25,7 +25,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Patram (पत्रम्)'), findsOneWidget);
+    expect(find.text('Patram'), findsOneWidget);
+    expect(find.text('Every Document Has A Story.'), findsOneWidget);
     expect(
       find.textContaining('private, searchable digital documents'),
       findsOneWidget,
@@ -57,6 +58,8 @@ void main() {
 
     expect(find.text('Encrypted on this device'), findsOneWidget);
     expect(find.text('Local by default'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Limited OCR diagnostics'), 300);
+    expect(find.text('Limited OCR diagnostics'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Backup is your choice'), 300);
     expect(find.text('Backup is your choice'), findsOneWidget);
     await tester.scrollUntilVisible(

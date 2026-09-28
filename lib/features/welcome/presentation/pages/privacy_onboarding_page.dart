@@ -67,9 +67,9 @@ final class PrivacyOnboardingPage extends ConsumerWidget {
             ),
             body: context.patramText(
               english:
-                  'Patram never uploads documents. Internet access is limited to Google Play billing and secure Premium verification. Local Only remains the document default.',
+                  'Patram never uploads documents or recognized text. Internet access supports Google Play billing, secure Premium verification, and limited ML Kit diagnostics. Local Only remains the document default.',
               hindi:
-                  'Patram दस्तावेज़ अपलोड नहीं करता। इंटरनेट केवल Google Play बिलिंग और सुरक्षित Premium सत्यापन तक सीमित है। दस्तावेज़ डिफ़ॉल्ट रूप से स्थानीय रहते हैं।',
+                  'Patram दस्तावेज़ या पहचाना गया पाठ अपलोड नहीं करता। इंटरनेट Google Play बिलिंग, सुरक्षित Premium सत्यापन और सीमित ML Kit निदान के लिए उपयोग होता है। दस्तावेज़ डिफ़ॉल्ट रूप से स्थानीय रहते हैं।',
             ),
           ),
           _PrivacyPoint(
@@ -96,6 +96,19 @@ final class PrivacyOnboardingPage extends ConsumerWidget {
                   'On-device OCR can be wrong. Review and edit important text before relying on it.',
               hindi:
                   'डिवाइस पर OCR गलत हो सकता है। महत्वपूर्ण पाठ पर भरोसा करने से पहले उसकी समीक्षा और संपादन करें।',
+            ),
+          ),
+          _PrivacyPoint(
+            icon: Icons.analytics_outlined,
+            title: context.patramText(
+              english: 'Limited OCR diagnostics',
+              hindi: 'सीमित OCR निदान',
+            ),
+            body: context.patramText(
+              english:
+                  'ML Kit keeps document images and recognized text on-device. Its SDK may send encrypted device, app, performance, feature-usage, and error metrics to Google for diagnostics.',
+              hindi:
+                  'ML Kit दस्तावेज़ की छवियों और पहचाने गए पाठ को डिवाइस पर रखता है। उसका SDK निदान के लिए एन्क्रिप्टेड डिवाइस, ऐप, प्रदर्शन, फ़ीचर उपयोग और त्रुटि मेट्रिक्स Google को भेज सकता है।',
             ),
           ),
           _PrivacyPoint(

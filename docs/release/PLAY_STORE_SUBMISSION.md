@@ -52,14 +52,16 @@ or legal review.
 
 | Play question | Draft answer | Evidence or condition |
 |---|---|---|
-| Does the developer collect user data? | Yes, limited billing data | Product ID and purchase token are transmitted to Patram's verification service solely to validate Premium status. Document processing remains local. |
+| Does the developer collect user data? | Yes, limited billing and SDK diagnostics data | Product ID and purchase token are transmitted to Patram's verification service solely to validate Premium status. ML Kit may collect device/app information, per-installation identifiers, performance and API metrics, feature input/output sizes, event types, and error codes for diagnostics and usage analytics. Document images and recognized text remain local. |
 | Does the developer share user data? | No | PDF share and print are explicit user-initiated system handoffs. |
 | Data processed ephemerally | Document images and recognized text | Processing occurs on-device. |
+| ML Kit diagnostics | Collected for analytics and diagnostics | Google states the SDK encrypts this data in transit and does not transfer it to third parties. Document images and recognized output are not sent to Google. |
 | Camera access | Required only when the user starts scanning | Runtime `CAMERA` permission. |
 | Photos and videos permission | Not requested | Gallery selection uses the system picker boundary. |
 | Biometric data | Not accessed or stored | Android returns only authentication success or failure. |
 | Account deletion | Not applicable | Patram has no account. |
-| Local deletion | User-controlled | Current implementation permanently deletes selected local documents. |
+| Local deletion | User-controlled | Deleted documents move to Trash and can be restored or permanently deleted. Erase All Data removes all Patram-owned local data. |
+| Encryption at rest | Yes | Document images, OCR text, Smart ID data, and metadata use authenticated encryption backed by Android Keystore-protected key material. |
 | Encryption in transit | Yes | The verification client accepts only an HTTPS endpoint; document content is never transmitted. |
 
 Before submission:
@@ -71,8 +73,8 @@ Before submission:
   device-authentication boundaries;
 - declare purchase-token and subscription-status verification accurately,
   including retention and deletion behavior at the verification service;
-- do not claim encryption at rest until encrypted document storage is
-  implemented and independently reviewed.
+- confirm the encrypted-storage implementation with the final release build
+  and retain the independent security-review evidence.
 
 Google requires every published app, including an app that collects no user
 data, to complete the
@@ -98,6 +100,11 @@ The in-app policy is informative but is not sufficient for Play submission.
 - [ ] Complete legal review for the declared teenage audience and launch
       regions.
 
+The configured `https://patram.app/privacy` destination must be verified before
+submission. At the time of this audit, the domain serves a separate Patram file
+sharing product and no public mobile-app privacy policy could be verified at
+that path.
+
 The current Google Play policy requires an in-app policy and a Play Console
 link, developer identity/contact information, data handling, security, and
 retention/deletion disclosures:
@@ -106,8 +113,8 @@ retention/deletion disclosures:
 ## Upload-key signing
 
 The Gradle release configuration accepts either `android/key.properties` or
-four environment variables. A partial configuration fails the build. With no
-configuration, local release validation remains unsigned.
+four environment variables. A partial or absent configuration fails release
+builds so an unsigned artifact cannot be mistaken for a submission candidate.
 
 ### Remaining owner-controlled steps
 

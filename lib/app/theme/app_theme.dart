@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:patram/app/theme/colors.dart';
 import 'package:patram/app/theme/radius.dart';
+import 'package:patram/app/theme/spacing.dart';
 import 'package:patram/app/theme/typography.dart';
 
 abstract final class AppTheme {
@@ -40,7 +41,9 @@ abstract final class AppTheme {
       iconButtonTheme: IconButtonThemeData(
         style: ButtonStyle(
           foregroundColor: WidgetStatePropertyAll(colors.onSurface),
-          minimumSize: const WidgetStatePropertyAll(Size.square(48)),
+          minimumSize: const WidgetStatePropertyAll(
+            Size.square(AppSpacing.target),
+          ),
           shape: WidgetStatePropertyAll(
             RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(AppRadius.control),
@@ -52,8 +55,8 @@ abstract final class AppTheme {
         filled: true,
         fillColor: colors.surface,
         contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 14,
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.sm + AppSpacing.optical,
         ),
         hintStyle: textTheme.bodyLarge?.copyWith(
           color: colors.onSurfaceVariant,
@@ -90,7 +93,7 @@ abstract final class AppTheme {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          minimumSize: const Size(48, 48),
+          minimumSize: const Size(AppSpacing.target, AppSpacing.target),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppRadius.control),
           ),
@@ -130,6 +133,74 @@ abstract final class AppTheme {
         color: colors.outlineVariant,
         thickness: 1,
         space: 1,
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: colors.inverseSurface,
+        contentTextStyle: textTheme.bodyMedium?.copyWith(
+          color: colors.onInverseSurface,
+        ),
+        actionTextColor: colors.inversePrimary,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.control),
+        ),
+      ),
+      listTileTheme: ListTileThemeData(
+        iconColor: colors.onSurfaceVariant,
+        textColor: colors.onSurface,
+        minLeadingWidth: AppSpacing.xl,
+        minTileHeight: AppSpacing.target,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.control),
+        ),
+      ),
+      chipTheme: ChipThemeData(
+        backgroundColor: colors.surface,
+        selectedColor: colors.secondaryContainer,
+        disabledColor: colors.surfaceContainerLow,
+        side: BorderSide(color: colors.outlineVariant),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.full),
+        ),
+        labelStyle: textTheme.labelLarge,
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: colors.surfaceContainer,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.panel),
+        ),
+        textStyle: textTheme.bodyLarge,
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: colors.primary,
+        linearTrackColor: colors.surfaceContainerHighest,
+        circularTrackColor: colors.surfaceContainerHighest,
+        linearMinHeight: AppSpacing.xxs,
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: colors.surface,
+        surfaceTintColor: Colors.transparent,
+        indicatorColor: colors.secondaryContainer,
+        labelTextStyle: WidgetStatePropertyAll(textTheme.labelMedium),
+        iconTheme: WidgetStateProperty.resolveWith((states) {
+          return IconThemeData(
+            color: states.contains(WidgetState.selected)
+                ? colors.onSecondaryContainer
+                : colors.onSurfaceVariant,
+          );
+        }),
+      ),
+      tooltipTheme: TooltipThemeData(
+        decoration: BoxDecoration(
+          color: colors.inverseSurface,
+          borderRadius: BorderRadius.circular(AppRadius.medium),
+        ),
+        textStyle: textTheme.bodySmall?.copyWith(
+          color: colors.onInverseSurface,
+        ),
+        waitDuration: const Duration(milliseconds: 500),
       ),
     );
   }

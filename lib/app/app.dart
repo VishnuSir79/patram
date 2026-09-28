@@ -21,7 +21,10 @@ class PatramApp extends ConsumerWidget {
     ref.watch(premiumControllerProvider.select((state) => state.revision));
 
     return MaterialApp.router(
-      title: 'Patram (पत्रम्)',
+      onGenerateTitle: (context) =>
+          Localizations.localeOf(context).languageCode == 'hi'
+          ? 'पत्रम्'
+          : 'Patram',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,

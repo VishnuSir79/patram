@@ -11,9 +11,30 @@ final class AndroidImageExportRepository implements ImageExportRepository {
 
   @override
   Future<void> shareDocumentImages(LibraryDocument document) async {
+    await _share(title: document.title, documents: [document]);
+  }
+
+  @override
+  Future<void> shareDocumentsImages(List<LibraryDocument> documents) async {
+    if (documents.isEmpty) {
+      return;
+    }
+    await _share(
+      title: documents.length == 1
+          ? documents.single.title
+          : '${documents.length} Patram documents',
+      documents: documents,
+    );
+  }
+
+  Future<void> _share({
+    required String title,
+    required List<LibraryDocument> documents,
+  }) async {
     await _channel.invokeMethod<void>('shareImages', <String, Object?>{
-      'title': document.title,
-      'pages': document.pages
+      'title': title,
+      'pages': documents
+          .expand((document) => document.pages)
           .map(
             (page) => <String, Object?>{
               'path': page.approvedImage.uri.toFilePath(),

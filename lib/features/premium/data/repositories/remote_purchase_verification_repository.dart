@@ -3,12 +3,14 @@ import 'dart:io';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:patram/features/premium/domain/entities/premium_entitlement.dart';
+import 'package:patram/features/premium/domain/repositories/app_integrity_repository.dart';
 import 'package:patram/features/premium/domain/repositories/purchase_verification_repository.dart';
 
 final class RemotePurchaseVerificationRepository
     implements PurchaseVerificationRepository {
   RemotePurchaseVerificationRepository({
     required this.receiptVerifier,
+    required this.appIntegrity,
     String? baseUrl,
     HttpClient Function()? clientFactory,
   }) : _baseUrl = _parseBaseUrl(
@@ -21,11 +23,33 @@ final class RemotePurchaseVerificationRepository
   static const _timeout = Duration(seconds: 15);
 
   final EntitlementReceiptVerifier receiptVerifier;
+  final AppIntegrityRepository appIntegrity;
   final Uri? _baseUrl;
   final HttpClient Function() _clientFactory;
 
   @override
-  bool get isConfigured => _baseUrl != null && receiptVerifier.isConfigured;
+  bool get isConfigured =>
+      _baseUrl != null &&
+      receiptVerifier.isConfigured &&
+      appIntegrity.isConfigured;
+
+  @override
+  Future<void> prepare() async {
+    if (!isConfigured) {
+      throw const PurchaseVerificationFailure(
+        kind: PurchaseVerificationFailureKind.unconfigured,
+        code: 'premium_verification_unconfigured',
+      );
+    }
+    try {
+      await appIntegrity.prepare();
+    } on AppIntegrityFailure {
+      throw const PurchaseVerificationFailure(
+        kind: PurchaseVerificationFailureKind.unavailable,
+        code: 'premium_integrity_prepare_failed',
+      );
+    }
+  }
 
   @override
   Future<VerifiedPremiumReceipt> verifyPurchase(
@@ -41,7 +65,7 @@ final class RemotePurchaseVerificationRepository
         code: 'premium_purchase_evidence_rejected',
       );
     }
-    return _verifyToken(purchase.serverVerificationData);
+    return _verifyToken(purchase.serverVerificationData, action: 'purchase');
   }
 
   @override
@@ -52,10 +76,13 @@ final class RemotePurchaseVerificationRepository
         code: 'premium_purchase_token_missing',
       );
     }
-    return _verifyToken(purchaseToken);
+    return _verifyToken(purchaseToken, action: 'synchronize');
   }
 
-  Future<VerifiedPremiumReceipt> _verifyToken(String purchaseToken) async {
+  Future<VerifiedPremiumReceipt> _verifyToken(
+    String purchaseToken, {
+    required String action,
+  }) async {
     final baseUrl = _baseUrl;
     if (!isConfigured || baseUrl == null) {
       throw const PurchaseVerificationFailure(
@@ -67,6 +94,12 @@ final class RemotePurchaseVerificationRepository
       ..connectionTimeout = _timeout
       ..idleTimeout = _timeout;
     try {
+      final tokenHash = await _sha256Hex(purchaseToken);
+      final requestHash = await _sha256Hex(
+        '$action|${PremiumProducts.androidPackageName}|'
+        '${PremiumProducts.monthlySubscriptionId}|$tokenHash',
+      );
+      final integrityToken = await appIntegrity.requestToken(requestHash);
       final endpoint = baseUrl.resolve('v1/google-play/subscriptions/verify');
       final request = await client.postUrl(endpoint).timeout(_timeout);
       request.headers.contentType = ContentType.json;
@@ -76,6 +109,8 @@ final class RemotePurchaseVerificationRepository
           'packageName': PremiumProducts.androidPackageName,
           'productId': PremiumProducts.monthlySubscriptionId,
           'purchaseToken': purchaseToken,
+          'requestHash': requestHash,
+          'integrityToken': integrityToken,
         }),
       );
       final response = await request.close().timeout(_timeout);
@@ -109,7 +144,6 @@ final class RemotePurchaseVerificationRepository
       final receipt = await receiptVerifier.verify(
         decoded['receipt']! as String,
       );
-      final tokenHash = await _sha256Hex(purchaseToken);
       if (receipt.purchaseTokenHash != tokenHash) {
         throw const PurchaseVerificationFailure(
           kind: PurchaseVerificationFailureKind.invalidReceipt,
@@ -119,6 +153,11 @@ final class RemotePurchaseVerificationRepository
       return receipt;
     } on PurchaseVerificationFailure {
       rethrow;
+    } on AppIntegrityFailure {
+      throw const PurchaseVerificationFailure(
+        kind: PurchaseVerificationFailureKind.unavailable,
+        code: 'premium_integrity_request_failed',
+      );
     } on Object {
       throw const PurchaseVerificationFailure(
         kind: PurchaseVerificationFailureKind.unavailable,

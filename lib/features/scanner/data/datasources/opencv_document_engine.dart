@@ -15,16 +15,25 @@ final class OpenCvDocumentEngine
   static const _channel = MethodChannel('in.patram.app/document_vision');
 
   @override
-  Future<DetectionEngineResult?> detectFrame(CameraFrameData frame) async {
-    final response = await _channel
-        .invokeMapMethod<String, Object?>('detectFrame', <String, Object?>{
-          'luminance': frame.luminance,
-          'width': frame.width,
-          'height': frame.height,
-          'rowStride': frame.rowStride,
-          'rotationDegrees': frame.rotationDegrees,
-          'mirrored': frame.mirrored,
-        });
+  Future<DetectionEngineResult?> detectFrame(
+    CameraFrameData frame, {
+    DocumentCorners? regionHint,
+  }) async {
+    final response = await _channel.invokeMapMethod<String, Object?>(
+      'detectFrame',
+      <String, Object?>{
+        'luminance': frame.luminance,
+        'width': frame.width,
+        'height': frame.height,
+        'rowStride': frame.rowStride,
+        'rotationDegrees': frame.rotationDegrees,
+        'mirrored': frame.mirrored,
+        if (regionHint != null)
+          'regionHint': regionHint.points
+              .expand((point) => <double>[point.x, point.y])
+              .toList(growable: false),
+      },
+    );
     return _detectionFrom(response);
   }
 

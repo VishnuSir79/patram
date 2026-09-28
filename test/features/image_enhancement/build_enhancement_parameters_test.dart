@@ -27,5 +27,22 @@ void main() {
       greaterThan(build(SessionEnhancementFilter.color).colorSaturation),
     );
     expect(build(SessionEnhancementFilter.photo).backgroundWhitening, isZero);
+    final ultra = build(SessionEnhancementFilter.ultra);
+    expect(
+      ultra.shadowRemoval,
+      greaterThan(build(SessionEnhancementFilter.auto).shadowRemoval),
+    );
+    expect(
+      ultra.highlightRecovery,
+      greaterThan(build(SessionEnhancementFilter.auto).highlightRecovery),
+    );
+    expect(
+      ultra.backgroundWhitening,
+      greaterThan(build(SessionEnhancementFilter.auto).backgroundWhitening),
+    );
+    expect(
+      ultra.sharpening,
+      greaterThan(build(SessionEnhancementFilter.magicColor).sharpening),
+    );
   });
 }

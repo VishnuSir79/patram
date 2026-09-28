@@ -28,6 +28,8 @@ abstract interface class EntitlementReceiptVerifier {
 abstract interface class PurchaseVerificationRepository {
   bool get isConfigured;
 
+  Future<void> prepare();
+
   Future<VerifiedPremiumReceipt> verifyPurchase(BillingPurchase purchase);
 
   Future<VerifiedPremiumReceipt> synchronize(String purchaseToken);

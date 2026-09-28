@@ -31,8 +31,11 @@ final class OpenCvImageEnhancementEngine implements ImageEnhancementEngine {
         ),
       );
       final bytes = result?['bytes'];
+      final pipeline = result?['pipeline'];
       final accelerated = result?['hardwareAccelerated'];
-      if (bytes is! Uint8List || accelerated is! bool) {
+      if (bytes is! Uint8List ||
+          pipeline != filter.name ||
+          accelerated is! bool) {
         throw const ImageEnhancementFailure(
           kind: ImageEnhancementFailureKind.invalidResult,
           code: 'image_enhancement_invalid_preview',
@@ -63,12 +66,14 @@ final class OpenCvImageEnhancementEngine implements ImageEnhancementEngine {
       final path = result?['path'];
       final width = result?['width'];
       final height = result?['height'];
+      final pipeline = result?['pipeline'];
       final accelerated = result?['hardwareAccelerated'];
       if (path is! String ||
           width is! int ||
           height is! int ||
           width <= 0 ||
           height <= 0 ||
+          pipeline != filter.name ||
           accelerated is! bool) {
         throw const ImageEnhancementFailure(
           kind: ImageEnhancementFailureKind.invalidResult,

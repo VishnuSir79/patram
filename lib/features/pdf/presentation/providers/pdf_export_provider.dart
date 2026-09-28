@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:patram/core/diagnostics/pipeline_timing.dart';
 import 'package:patram/core/security/secure_storage.dart';
 import 'package:patram/features/document_session/domain/entities/scan_session.dart';
 import 'package:patram/features/ocr/presentation/providers/ocr_provider.dart';
@@ -103,19 +104,19 @@ final class PdfExportController extends Notifier<PdfExportState> {
 
   @override
   PdfExportState build() {
-    final generator = ref.watch(pdfGeneratorRepositoryProvider);
-    final handoff = ref.watch(pdfHandoffRepositoryProvider);
+    final generator = ref.read(pdfGeneratorRepositoryProvider);
+    final handoff = ref.read(pdfHandoffRepositoryProvider);
     _generatePdf = GeneratePdf(generator);
     _cancelExport = CancelPdfExport(generator);
     _sharePdf = SharePdf(handoff);
     _printPdf = PrintPdf(handoff);
     _saveMetadata = SavePdfExportMetadata(
-      ref.watch(pdfExportMetadataRepositoryProvider),
+      ref.read(pdfExportMetadataRepositoryProvider),
     );
-    _textRepository = ref.watch(pdfSearchTextRepositoryProvider);
-    _recoveryRepository = ref.watch(pdfRecoveryRepositoryProvider);
-    _clock = ref.watch(pdfClockProvider);
-    _createExportId = ref.watch(pdfExportIdFactoryProvider);
+    _textRepository = ref.read(pdfSearchTextRepositoryProvider);
+    _recoveryRepository = ref.read(pdfRecoveryRepositoryProvider);
+    _clock = ref.read(pdfClockProvider);
+    _createExportId = ref.read(pdfExportIdFactoryProvider);
     ref.onDispose(() {
       _artifact?.clear();
       _artifact = null;
@@ -137,24 +138,28 @@ final class PdfExportController extends Notifier<PdfExportState> {
     if (state.isBusy || session.pages.isEmpty) {
       return;
     }
-    final sources = session.pages.indexed
-        .map((entry) {
-          final (index, page) = entry;
-          final image = page.currentPreviewImage;
-          return PdfPageSource(
-            pageId: page.pageId,
-            pageIndex: index,
-            imageUri: image.uri,
-            pixelWidth: image.width,
-            pixelHeight: image.height,
-            rotationDegrees: page.rotationMetadata.quarterTurns * 90,
-            searchText: _textRepository.readPageText(
-              session.sessionId,
-              page.pageId,
-            ),
-          );
-        })
-        .toList(growable: false);
+    final sources = PipelineTiming.measureSync(
+      'pdf.source_model_creation',
+      () => session.pages.indexed
+          .map((entry) {
+            final (index, page) = entry;
+            final image = page.currentPreviewImage;
+            return PdfPageSource(
+              pageId: page.pageId,
+              pageIndex: index,
+              imageUri: image.uri,
+              pixelWidth: image.width,
+              pixelHeight: image.height,
+              rotationDegrees: page.rotationMetadata.quarterTurns * 90,
+              searchText: _textRepository.readPageText(
+                session.sessionId,
+                page.pageId,
+              ),
+            );
+          })
+          .toList(growable: false),
+      pageCount: session.pages.length,
+    );
     final searchableAvailable = sources.every(
       (page) => page.searchText != null,
     );
@@ -238,7 +243,11 @@ final class PdfExportController extends Notifier<PdfExportState> {
     _artifact?.clear();
     _artifact = null;
     await _subscription?.cancel();
-    final entitlement = await ref.read(premiumAccessRepositoryProvider).read();
+    final entitlement = await PipelineTiming.measure(
+      'pdf.entitlement_read',
+      ref.read(premiumAccessRepositoryProvider).read,
+      pageCount: _sources.length,
+    );
     if (!ref.mounted) {
       return;
     }
@@ -257,13 +266,17 @@ final class PdfExportController extends Notifier<PdfExportState> {
               : requestedWatermark
         : PdfWatermarks.freeBilingual;
     final now = _clock().toUtc();
-    final request = PdfExportRequest(
-      exportId: _createExportId(),
-      sessionId: state.sessionId!,
-      fileName: _fileName,
-      configuration: effectiveConfiguration,
-      pages: _sources,
-      watermarkText: watermarkText,
+    final request = PipelineTiming.measureSync(
+      'pdf.export_model_creation',
+      () => PdfExportRequest(
+        exportId: _createExportId(),
+        sessionId: state.sessionId!,
+        fileName: _fileName,
+        configuration: effectiveConfiguration,
+        pages: _sources,
+        watermarkText: watermarkText,
+      ),
+      pageCount: _sources.length,
     );
     _activeRequest = request;
     final metadata = PdfExportMetadata(
@@ -291,48 +304,51 @@ final class PdfExportController extends Notifier<PdfExportState> {
       revision: state.revision + 1,
     );
     _persistLater();
-    final completion = Completer<void>();
-    var completedArtifact = false;
-    try {
-      final stream = _generatePdf(request);
-      _subscription = stream.listen(
-        (event) {
-          switch (event) {
-            case PdfGenerationProgress():
-              _onProgress(event);
-            case PdfGenerationCompleted():
-              completedArtifact = true;
-              _onCompleted(event.artifact);
-          }
-        },
-        onError: (Object error, StackTrace stackTrace) {
-          _onFailure(error);
-          if (!completion.isCompleted) {
-            completion.complete();
-          }
-        },
-        onDone: () {
-          if (!completedArtifact && state.phase == PdfExportPhase.generating) {
-            _onFailure(
-              const PdfFailure(
-                kind: PdfFailureKind.generationFailed,
-                code: 'pdf_generation_incomplete',
-              ),
-            );
-          }
-          if (!completion.isCompleted) {
-            completion.complete();
-          }
-        },
-        cancelOnError: false,
-      );
-    } on Object catch (error) {
-      _onFailure(error);
-      if (!completion.isCompleted) {
-        completion.complete();
+    await PipelineTiming.measure<void>('pdf.generation', () async {
+      final completion = Completer<void>();
+      var completedArtifact = false;
+      try {
+        final stream = _generatePdf(request);
+        _subscription = stream.listen(
+          (event) {
+            switch (event) {
+              case PdfGenerationProgress():
+                _onProgress(event);
+              case PdfGenerationCompleted():
+                completedArtifact = true;
+                _onCompleted(event.artifact);
+            }
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            _onFailure(error);
+            if (!completion.isCompleted) {
+              completion.complete();
+            }
+          },
+          onDone: () {
+            if (!completedArtifact &&
+                state.phase == PdfExportPhase.generating) {
+              _onFailure(
+                const PdfFailure(
+                  kind: PdfFailureKind.generationFailed,
+                  code: 'pdf_generation_incomplete',
+                ),
+              );
+            }
+            if (!completion.isCompleted) {
+              completion.complete();
+            }
+          },
+          cancelOnError: false,
+        );
+      } on Object catch (error) {
+        _onFailure(error);
+        if (!completion.isCompleted) {
+          completion.complete();
+        }
       }
-    }
-    await completion.future;
+      await completion.future;
+    }, pageCount: request.pages.length);
   }
 
   /// Cancels generation while preserving the approved session and OCR.

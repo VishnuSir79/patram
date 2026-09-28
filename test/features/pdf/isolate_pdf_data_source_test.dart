@@ -52,6 +52,50 @@ void main() {
       expect(completed.bytes.length, greaterThan(1000));
     },
   );
+
+  test('worker isolate completes a 100-page PDF in page order', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'patram-pdf-100-test-',
+    );
+    addTearDown(() async {
+      if (directory.existsSync()) {
+        await directory.delete(recursive: true);
+      }
+    });
+    final source = await _writeImage(directory, 'source.jpg', 220);
+    final dataSource = IsolatePdfDataSource();
+    final stopwatch = Stopwatch()..start();
+    final events = await dataSource
+        .generate(
+          PdfDataRequest(
+            exportId: 'export-100',
+            fileName: 'Patram-100-Pages.pdf',
+            paperSize: 'a4',
+            marginMillimeters: 10,
+            compression: 'high',
+            searchable: false,
+            pages: List.generate(
+              100,
+              (index) => PdfPageData(
+                path: source.path,
+                pageIndex: index,
+                rotationDegrees: 0,
+                searchText: null,
+              ),
+            ),
+          ),
+        )
+        .toList();
+    stopwatch.stop();
+
+    final progress = events.whereType<PdfDataProgress>().toList();
+    final completed = events.whereType<PdfDataCompleted>().single;
+    expect(progress, hasLength(100));
+    expect(progress.last.currentPageIndex, 99);
+    expect(progress.last.completedPages, 100);
+    expect(completed.bytes.sublist(0, 4), Uint8List.fromList('%PDF'.codeUnits));
+    expect(stopwatch.elapsed, lessThan(const Duration(minutes: 1)));
+  });
 }
 
 PdfPageData _page(String path, int index, String text) {

@@ -1,22 +1,22 @@
 import 'dart:typed_data';
+import 'dart:ui' show Offset;
 
 import 'package:camera/camera.dart';
-import 'package:flutter/widgets.dart';
 
 /// Plugin-neutral luminance frame used only by live document analysis.
 final class CameraFrameData {
   /// Creates an immutable camera analysis frame.
   CameraFrameData({
-    required Uint8List luminance,
+    required this.luminance,
     required this.width,
     required this.height,
     required this.rowStride,
     required this.rotationDegrees,
     required this.mirrored,
     required this.observedAt,
-  }) : luminance = Uint8List.fromList(luminance);
+  });
 
-  /// Copied Y plane; it contains no color data.
+  /// Read-only Y plane owned by this camera frame; it contains no color data.
   final Uint8List luminance;
 
   /// Source pixel width before orientation is applied.
@@ -85,7 +85,9 @@ abstract interface class CameraDataSource {
   Future<XFile> capture();
 
   /// Begins a luminance-only analysis stream for document detection.
-  Future<void> startFrameStream(ValueChanged<CameraFrameData> onFrame);
+  Future<void> startFrameStream(
+    Future<void> Function(CameraFrameData frame) onFrame,
+  );
 
   /// Stops the active analysis stream while keeping the preview initialized.
   Future<void> stopFrameStream();

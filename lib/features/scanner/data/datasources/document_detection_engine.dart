@@ -40,7 +40,14 @@ final class CapturedDetectionData {
 /// Low-level replaceable document-detection engine.
 abstract interface class DocumentDetectionEngine {
   /// Detects a page in a luminance camera frame.
-  Future<DetectionEngineResult?> detectFrame(CameraFrameData frame);
+  ///
+  /// [regionHint] is the last stabilized proposal. Engines may use it to
+  /// constrain subsequent analysis while still returning full-frame
+  /// normalized coordinates.
+  Future<DetectionEngineResult?> detectFrame(
+    CameraFrameData frame, {
+    DocumentCorners? regionHint,
+  });
 
   /// Detects a page in an original image and creates a bounded preview.
   Future<CapturedDetectionData> detectImage(Uri uri);

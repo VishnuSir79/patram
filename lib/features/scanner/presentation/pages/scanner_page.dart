@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:patram/app/theme/radius.dart';
 import 'package:patram/app/theme/spacing.dart';
+import 'package:patram/core/diagnostics/pipeline_timing.dart';
 import 'package:patram/core/localization/patram_localizations.dart';
 import 'package:patram/core/widgets/empty_state.dart';
 import 'package:patram/core/widgets/error_view.dart';
@@ -60,20 +62,26 @@ class _ScannerPageState extends ConsumerState<ScannerPage> {
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(scannerControllerProvider);
+    final status = ref.watch(
+      scannerControllerProvider.select((state) => state.status),
+    );
     ref.listen<ScannerState>(scannerControllerProvider, (previous, next) {
       if (previous?.status != ScannerStatus.completed &&
           next.status == ScannerStatus.completed) {
         unawaited(() async {
-          await widget.onSessionReady(next.batch.pages);
+          await PipelineTiming.measure<void>(
+            'scanner.session.handoff_callback',
+            () => widget.onSessionReady(next.batch.pages),
+            pageCount: next.batch.pages.length,
+          );
           await ref.read(scannerControllerProvider.notifier).clearRecovery();
         }());
       }
     });
 
     final title =
-        state.status == ScannerStatus.reviewingCrop ||
-            state.status == ScannerStatus.confirmingCrop
+        status == ScannerStatus.reviewingCrop ||
+            status == ScannerStatus.confirmingCrop
         ? context.patramText(
             english: 'Adjust Page',
             hindi: 'पृष्ठ समायोजित करें',
@@ -87,7 +95,7 @@ class _ScannerPageState extends ConsumerState<ScannerPage> {
       appBar: PatramAppBar(title: title),
       constrainBody: false,
       contentPadding: const EdgeInsets.all(AppSpacing.none),
-      body: switch (state.status) {
+      body: switch (status) {
         ScannerStatus.initializing => LoadingView(
           message: context.patramText(
             english: 'Starting camera',
@@ -118,36 +126,36 @@ class _ScannerPageState extends ConsumerState<ScannerPage> {
             hindi: 'पृष्ठ तैयार किए जा रहे हैं',
           ),
         ),
-        ScannerStatus.error => _ScannerBlockingError(
-          failure: state.failure,
-          onRetry: ref.read(scannerControllerProvider.notifier).retry,
-        ),
+        ScannerStatus.error => const _ScannerBlockingErrorBody(),
         ScannerStatus.reviewingCrop ||
-        ScannerStatus.confirmingCrop => _CropReviewView(state: state),
-        ScannerStatus.pageLimitReached => _PageLimitView(
-          pageCount: state.batch.pages.length,
-          maximumPages: state.batch.maximumPages,
-          onContinue: ref
-              .read(scannerControllerProvider.notifier)
-              .finishSession,
-        ),
+        ScannerStatus.confirmingCrop => const _CropReviewView(),
+        ScannerStatus.pageLimitReached => const _ScannerPageLimitBody(),
         ScannerStatus.ready ||
-        ScannerStatus.capturing => _ScannerCameraView(state: state),
+        ScannerStatus.capturing => const _ScannerCameraView(),
       },
     );
   }
 }
 
 class _ScannerCameraView extends ConsumerWidget {
-  const _ScannerCameraView({required this.state});
-
-  final ScannerState state;
+  const _ScannerCameraView();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final view = ref.watch(
+      scannerControllerProvider.select(
+        (state) => (
+          status: state.status,
+          session: state.session,
+          batch: state.batch,
+          focusPoint: state.focusPoint,
+          failure: state.failure,
+        ),
+      ),
+    );
     final cameraController = ref.watch(scannerPreviewControllerProvider);
     final scannerController = ref.read(scannerControllerProvider.notifier);
-    final session = state.session;
+    final session = view.session;
     if (cameraController == null ||
         !cameraController.value.isInitialized ||
         session == null) {
@@ -159,14 +167,14 @@ class _ScannerCameraView extends ConsumerWidget {
       );
     }
 
-    final controlsEnabled = state.controlsEnabled;
+    final controlsEnabled =
+        view.status == ScannerStatus.ready && view.batch.canAddPage;
     return Stack(
       fit: StackFit.expand,
       children: [
         ScannerPreviewSurface(
           controller: cameraController,
-          detection: state.liveDetection,
-          focusPoint: state.focusPoint,
+          focusPoint: view.focusPoint,
           onFocus: controlsEnabled ? scannerController.focusAt : null,
           onZoomStart: controlsEnabled
               ? scannerController.beginZoomGesture
@@ -176,6 +184,14 @@ class _ScannerCameraView extends ConsumerWidget {
               : null,
           onZoomEnd: controlsEnabled ? scannerController.endZoomGesture : null,
         ),
+        Positioned.fill(
+          child: _LiveDetectionGuide(controller: cameraController),
+        ),
+        Positioned.fill(
+          child: IgnorePointer(
+            child: Center(child: const _LiveAutoCaptureCountdown()),
+          ),
+        ),
         PositionedDirectional(
           top: AppSpacing.md,
           start: AppSpacing.md,
@@ -183,7 +199,7 @@ class _ScannerCameraView extends ConsumerWidget {
           child: Stack(
             alignment: Alignment.topCenter,
             children: [
-              DetectionConfidenceIndicator(detection: state.liveDetection),
+              const _LiveDetectionConfidence(),
               Align(
                 alignment: AlignmentDirectional.topStart,
                 child: ScannerControlButton(
@@ -221,7 +237,7 @@ class _ScannerCameraView extends ConsumerWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (state.failure case final failure?) ...[
+                if (view.failure case final failure?) ...[
                   ScannerNotice(
                     message: _noticeFor(context, failure),
                     onDismiss: scannerController.clearFailure,
@@ -232,11 +248,11 @@ class _ScannerCameraView extends ConsumerWidget {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     _PageCount(
-                      count: state.batch.pages.length,
-                      maximumPages: state.batch.maximumPages,
+                      count: view.batch.pages.length,
+                      maximumPages: view.batch.maximumPages,
                     ),
                     const SizedBox(width: AppSpacing.xs),
-                    _ScannerGuidance(detection: state.liveDetection),
+                    const _LiveScannerGuidance(),
                   ],
                 ),
                 const SizedBox(height: AppSpacing.md),
@@ -254,7 +270,7 @@ class _ScannerCameraView extends ConsumerWidget {
                           : null,
                     ),
                     ScannerCaptureButton(
-                      isBusy: state.status == ScannerStatus.capturing,
+                      isBusy: view.status == ScannerStatus.capturing,
                       onPressed: controlsEnabled
                           ? scannerController.capture
                           : null,
@@ -273,10 +289,10 @@ class _ScannerCameraView extends ConsumerWidget {
                         : const SizedBox.square(dimension: AppSpacing.target),
                   ],
                 ),
-                if (state.canFinish) ...[
+                if (view.batch.pages.isNotEmpty) ...[
                   const SizedBox(height: AppSpacing.md),
                   PrimaryButton(
-                    label: _continueLabel(context, state.batch.pages.length),
+                    label: _continueLabel(context, view.batch.pages.length),
                     icon: Icons.arrow_forward_rounded,
                     expand: false,
                     onPressed: controlsEnabled
@@ -293,13 +309,138 @@ class _ScannerCameraView extends ConsumerWidget {
   }
 }
 
-class _CropReviewView extends ConsumerWidget {
-  const _CropReviewView({required this.state});
+class _LiveDetectionGuide extends ConsumerWidget {
+  const _LiveDetectionGuide({required this.controller});
 
-  final ScannerState state;
+  final CameraController controller;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final corners = ref.watch(
+      scannerControllerProvider.select((state) => state.liveDetection?.corners),
+    );
+    if (corners == null) {
+      return const SizedBox.shrink();
+    }
+    final previewSize = controller.value.previewSize;
+    final sourceAspectRatio = previewSize == null || previewSize.width == 0
+        ? 3 / 4
+        : previewSize.height / previewSize.width;
+    return IgnorePointer(
+      child: RepaintBoundary(
+        child: AnimatedDocumentGuide(
+          corners: corners,
+          sourceAspectRatio: sourceAspectRatio,
+        ),
+      ),
+    );
+  }
+}
+
+class _LiveDetectionConfidence extends ConsumerWidget {
+  const _LiveDetectionConfidence();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final detection = ref.watch(
+      scannerControllerProvider.select((state) => state.liveDetection),
+    );
+    return DetectionConfidenceIndicator(detection: detection);
+  }
+}
+
+class _LiveScannerGuidance extends ConsumerWidget {
+  const _LiveScannerGuidance();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final strength = ref.watch(
+      scannerControllerProvider.select(
+        (state) => state.liveDetection?.strength,
+      ),
+    );
+    return _ScannerGuidance(strength: strength);
+  }
+}
+
+class _LiveAutoCaptureCountdown extends ConsumerWidget {
+  const _LiveAutoCaptureCountdown();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final remaining = ref.watch(
+      scannerControllerProvider.select((state) => state.autoCaptureCountdown),
+    );
+    return _AutoCaptureCountdown(remainingSeconds: remaining);
+  }
+}
+
+class _AutoCaptureCountdown extends StatelessWidget {
+  const _AutoCaptureCountdown({required this.remainingSeconds});
+
+  final int? remainingSeconds;
+
+  @override
+  Widget build(BuildContext context) {
+    final remaining = remainingSeconds;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return AnimatedSwitcher(
+      duration: reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 180),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, animation) {
+        return FadeTransition(
+          opacity: animation,
+          child: ScaleTransition(scale: animation, child: child),
+        );
+      },
+      child: remaining == null
+          ? const SizedBox.shrink()
+          : Semantics(
+              key: ValueKey(remaining),
+              container: true,
+              liveRegion: true,
+              label: context.patramText(
+                english: 'Automatic capture in $remaining',
+                hindi: '$remaining सेकंड में अपने आप कैप्चर होगा',
+              ),
+              child: ExcludeSemantics(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.scrim,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: Theme.of(context).colorScheme.secondary,
+                      width: AppSpacing.xxs,
+                    ),
+                  ),
+                  child: SizedBox.square(
+                    dimension: AppSpacing.hero + AppSpacing.xxl,
+                    child: Center(
+                      child: Text(
+                        '$remaining',
+                        style: Theme.of(context).textTheme.displaySmall
+                            ?.copyWith(
+                              color: Theme.of(context).colorScheme.onPrimary,
+                            ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+    );
+  }
+}
+
+class _CropReviewView extends ConsumerWidget {
+  const _CropReviewView();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(scannerControllerProvider);
     final controller = ref.read(scannerControllerProvider.notifier);
     final draft = state.cropDraft;
     if (draft == null) {
@@ -484,6 +625,22 @@ class _PageLimitView extends StatelessWidget {
   }
 }
 
+class _ScannerPageLimitBody extends ConsumerWidget {
+  const _ScannerPageLimitBody();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final batch = ref.watch(
+      scannerControllerProvider.select((state) => state.batch),
+    );
+    return _PageLimitView(
+      pageCount: batch.pages.length,
+      maximumPages: batch.maximumPages,
+      onContinue: ref.read(scannerControllerProvider.notifier).finishSession,
+    );
+  }
+}
+
 class _PageCount extends StatelessWidget {
   const _PageCount({required this.count, required this.maximumPages});
 
@@ -569,15 +726,15 @@ class _ZoomValue extends StatelessWidget {
 }
 
 class _ScannerGuidance extends StatelessWidget {
-  const _ScannerGuidance({required this.detection});
+  const _ScannerGuidance({required this.strength});
 
-  final DocumentDetection? detection;
+  final DetectionStrength? strength;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final message = detection?.strength == DetectionStrength.strong
+    final message = strength == DetectionStrength.strong
         ? context.patramText(
             english: 'Hold steady and capture',
             hindi: 'स्थिर रखें और कैप्चर करें',
@@ -632,6 +789,21 @@ class _ScannerBlockingError extends StatelessWidget {
         hindi: 'फिर प्रयास करें',
       ),
       onRetry: onRetry,
+    );
+  }
+}
+
+class _ScannerBlockingErrorBody extends ConsumerWidget {
+  const _ScannerBlockingErrorBody();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final failure = ref.watch(
+      scannerControllerProvider.select((state) => state.failure),
+    );
+    return _ScannerBlockingError(
+      failure: failure,
+      onRetry: ref.read(scannerControllerProvider.notifier).retry,
     );
   }
 }

@@ -66,6 +66,9 @@ final class TestPurchaseVerificationRepository
   bool get isConfigured => true;
 
   @override
+  Future<void> prepare() async {}
+
+  @override
   Future<VerifiedPremiumReceipt> synchronize(String purchaseToken) async {
     synchronizeCalls += 1;
     return receipt;

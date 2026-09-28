@@ -1,26 +1,31 @@
+import 'dart:async';
+
 import 'package:camera/camera.dart';
 import 'package:flutter/services.dart';
 import 'package:patram/features/scanner/data/datasources/camera_data_source.dart';
 
 /// Production camera adapter backed by Flutter's endorsed CameraX implementation.
 final class CameraPluginDataSource implements CameraDataSource {
-  static const _minimumFrameDeliveryInterval = Duration(milliseconds: 180);
+  static const _minimumFrameDeliveryInterval = Duration(milliseconds: 160);
 
   CameraController? _controller;
+  List<CameraDescription>? _knownCameras;
   DateTime? _lastFrameDeliveredAt;
+  bool _analysisConsumerBusy = false;
 
   @override
   CameraController? get previewController => _controller;
 
   @override
   Future<CameraSessionData> initialize({String? preferredCameraId}) async {
-    final cameras = await availableCameras();
+    final cameras = _knownCameras ?? await availableCameras();
     if (cameras.isEmpty) {
       throw CameraException(
         'NoCameraAvailable',
         'No camera is available on this device.',
       );
     }
+    _knownCameras = List<CameraDescription>.unmodifiable(cameras);
 
     final camera = _selectCamera(cameras, preferredCameraId);
     await pause();
@@ -37,8 +42,12 @@ final class CameraPluginDataSource implements CameraDataSource {
       await controller.lockCaptureOrientation(DeviceOrientation.portraitUp);
       await _enableAutoControls(controller);
       final flashAvailable = await _disableFlash(controller);
-      final minimumZoom = await controller.getMinZoomLevel();
-      final maximumZoom = await controller.getMaxZoomLevel();
+      final zoomLimits = await Future.wait<double>([
+        controller.getMinZoomLevel(),
+        controller.getMaxZoomLevel(),
+      ]);
+      final minimumZoom = zoomLimits[0];
+      final maximumZoom = zoomLimits[1];
       _controller = controller;
 
       return CameraSessionData(
@@ -62,14 +71,16 @@ final class CameraPluginDataSource implements CameraDataSource {
   }
 
   @override
-  Future<void> startFrameStream(ValueChanged<CameraFrameData> onFrame) async {
+  Future<void> startFrameStream(
+    Future<void> Function(CameraFrameData frame) onFrame,
+  ) async {
     final controller = _initializedController;
     if (controller.value.isStreamingImages) {
       return;
     }
 
     await controller.startImageStream((image) {
-      if (image.planes.isEmpty) {
+      if (image.planes.isEmpty || _analysisConsumerBusy) {
         return;
       }
       final observedAt = DateTime.now().toUtc();
@@ -81,17 +92,21 @@ final class CameraPluginDataSource implements CameraDataSource {
       }
       _lastFrameDeliveredAt = observedAt;
       final plane = image.planes.first;
-      onFrame(
-        CameraFrameData(
-          luminance: plane.bytes,
-          width: image.width,
-          height: image.height,
-          rowStride: plane.bytesPerRow,
-          rotationDegrees: controller.description.sensorOrientation,
-          mirrored:
-              controller.description.lensDirection == CameraLensDirection.front,
-          observedAt: observedAt,
-        ),
+      _analysisConsumerBusy = true;
+      final frame = CameraFrameData(
+        luminance: plane.bytes,
+        width: image.width,
+        height: image.height,
+        rowStride: plane.bytesPerRow,
+        rotationDegrees: controller.description.sensorOrientation,
+        mirrored:
+            controller.description.lensDirection == CameraLensDirection.front,
+        observedAt: observedAt,
+      );
+      unawaited(
+        onFrame(frame).whenComplete(() {
+          _analysisConsumerBusy = false;
+        }),
       );
     });
   }

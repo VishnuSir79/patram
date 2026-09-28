@@ -42,8 +42,18 @@ final class SupportAboutPage extends StatelessWidget {
             ),
           ),
           const SizedBox(height: AppSpacing.md),
-          const SectionHeader(title: 'Patram (पत्रम्)'),
+          SectionHeader(
+            title: context.patramText(english: 'Patram', hindi: 'पत्रम्'),
+          ),
           const SizedBox(height: AppSpacing.sm),
+          Text(
+            context.patramText(
+              english: 'Every Document Has A Story.',
+              hindi: 'हर दस्तावेज़ की अपनी कहानी है।',
+            ),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: AppSpacing.xs),
           Text(
             context.patramText(
               english:

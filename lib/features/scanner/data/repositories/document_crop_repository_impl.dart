@@ -1,3 +1,4 @@
+import 'package:patram/core/diagnostics/pipeline_timing.dart';
 import 'package:patram/features/scanner/data/datasources/document_crop_engine.dart';
 import 'package:patram/features/scanner/domain/entities/captured_page.dart';
 import 'package:patram/features/scanner/domain/entities/document_geometry.dart';
@@ -20,10 +21,13 @@ final class DocumentCropRepositoryImpl implements DocumentCropRepository {
     required int quarterTurns,
   }) async {
     try {
-      final result = await _engine.correct(
-        originalUri: original.uri,
-        corners: corners,
-        quarterTurns: quarterTurns,
+      final result = await PipelineTiming.measure(
+        'scanner.image_processing.perspective_correction',
+        () => _engine.correct(
+          originalUri: original.uri,
+          corners: corners,
+          quarterTurns: quarterTurns,
+        ),
       );
       return PreparedPage(
         uri: result.uri,

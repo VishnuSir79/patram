@@ -8,7 +8,7 @@ final class ApplyImageEnhancement {
   const ApplyImageEnhancement(this._repository);
 
   /// Version of the deterministic native processing contract.
-  static const processorVersion = 'patram-opencv-1';
+  static const processorVersion = 'patram-opencv-9';
 
   final ImageEnhancementRepository _repository;
 

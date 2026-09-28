@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="@color/patram_canvas" />
-    <item
-        android:width="96dp"
-        android:height="96dp"
-        android:drawable="@drawable/patram_splash_mark"
-        android:gravity="center" />
-</layer-list>

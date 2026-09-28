@@ -5,6 +5,8 @@ abstract interface class LibraryRepository {
 
   Future<LibraryDocument> create(LibraryDocumentDraft draft);
 
+  Future<LibraryDocument> save(LibraryDocumentDraft draft);
+
   Future<LibraryDocument> rename(
     String documentId,
     String title,

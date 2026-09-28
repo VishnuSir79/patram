@@ -1,11 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#583B52"/>
-  <path d="M158 88h154l70 70v266H158c-15.5 0-28-12.5-28-28V116c0-15.5 12.5-28 28-28z" fill="#F8F6F1"/>
-  <path d="M312 88v58c0 6.6 5.4 12 12 12h58z" fill="#9A5A38"/>
-  <g fill="none" stroke="#9A5A38" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M190 224h132"/>
-    <path d="M202 224v102"/>
-    <path d="M202 262c46-18 92-4 92 28s-46 46-92 27"/>
-    <path d="M322 224v126"/>
+  <defs>
+    <linearGradient id="patram-green" x1="64" y1="448" x2="448" y2="64" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0B5D46"/>
+      <stop offset="1" stop-color="#20B781"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#patram-green)"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="22" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M112 184v-40c0-17.7 14.3-32 32-32h40"/>
+    <path d="M328 112h40c17.7 0 32 14.3 32 32v40"/>
+    <path d="M400 328v40c0 17.7-14.3 32-32 32h-40"/>
+    <path d="M184 400h-40c-17.7 0-32-14.3-32-32v-40"/>
   </g>
+  <path d="M188 152h102l66 66v126c0 17.7-14.3 32-32 32H188c-17.7 0-32-14.3-32-32V184c0-17.7 14.3-32 32-32z" fill="#FFFFFF"/>
+  <path d="M290 152v42c0 13.3 10.7 24 24 24h42z" fill="#CFF4E4"/>
+  <path d="M256 336c13-42 45-67 84-72-1 38-20 69-59 81-12 4-25 4-37 2 17-15 35-30 56-43-20 7-40 18-58 32-10 8-18 16-25 25 8-14 20-23 39-25z" fill="#0B7656"/>
 </svg>

@@ -28,9 +28,21 @@ class PrivacyPolicyPage extends StatelessWidget {
             ),
             body: context.patramText(
               english:
-                  'Patram processes scans and recognized text on your device. Patram never uploads documents, OCR text, usage history, or biometric data. Internet access is used only for Google Play billing and secure Premium entitlement verification.',
+                  'Patram processes scans and recognized text on your device. Patram does not upload document images, OCR text, search history, or biometric data. Internet access supports Google Play billing, secure Premium entitlement verification, and the limited ML Kit diagnostics described below.',
               hindi:
-                  'Patram स्कैन और पहचाने गए पाठ को आपके डिवाइस पर ही संसाधित करता है। Patram दस्तावेज़, OCR पाठ, उपयोग इतिहास या बायोमेट्रिक डेटा अपलोड नहीं करता। इंटरनेट केवल Google Play बिलिंग और सुरक्षित Premium पात्रता सत्यापन के लिए उपयोग होता है।',
+                  'Patram स्कैन और पहचाने गए पाठ को आपके डिवाइस पर ही संसाधित करता है। Patram दस्तावेज़ की छवियाँ, OCR पाठ, खोज इतिहास या बायोमेट्रिक डेटा अपलोड नहीं करता। इंटरनेट Google Play बिलिंग, सुरक्षित Premium पात्रता सत्यापन और नीचे बताए गए सीमित ML Kit निदान के लिए उपयोग होता है।',
+            ),
+          ),
+          _PolicySection(
+            title: context.patramText(
+              english: 'ML Kit diagnostics',
+              hindi: 'ML Kit निदान',
+            ),
+            body: context.patramText(
+              english:
+                  'Google ML Kit performs text recognition on-device and does not send document images, input text, or recognized output to Google. The SDK may collect device and app information, per-installation identifiers, performance metrics, API configuration, input and output size, feature version, event type, and error codes for diagnostics and usage analytics. Google states that this data is encrypted in transit and is not shared with third parties.',
+              hindi:
+                  'Google ML Kit पाठ पहचान डिवाइस पर करता है और दस्तावेज़ की छवियाँ, इनपुट पाठ या पहचाना गया आउटपुट Google को नहीं भेजता। SDK निदान और उपयोग विश्लेषण के लिए डिवाइस और ऐप जानकारी, प्रति-इंस्टॉलेशन पहचानकर्ता, प्रदर्शन मेट्रिक्स, API कॉन्फ़िगरेशन, इनपुट और आउटपुट का आकार, फ़ीचर संस्करण, इवेंट प्रकार और त्रुटि कोड एकत्र कर सकता है। Google के अनुसार यह डेटा ट्रांज़िट में एन्क्रिप्टेड रहता है और तीसरे पक्ष के साथ साझा नहीं किया जाता।',
             ),
           ),
           _PolicySection(

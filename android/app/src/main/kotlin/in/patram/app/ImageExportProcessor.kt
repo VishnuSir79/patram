@@ -93,6 +93,29 @@ class ImageExportProcessor(
         }
     }
 
+    fun shareText(
+        title: String,
+        text: String,
+        result: MethodChannel.Result,
+    ) {
+        try {
+            require(text.isNotBlank() && text.length <= MAXIMUM_SHARED_TEXT_LENGTH)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, title.take(120))
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            activity.startActivity(Intent.createChooser(intent, "Share recognized text"))
+            result.success(null)
+        } catch (_: Exception) {
+            result.error(
+                "text_export_handoff_failed",
+                "Android could not open the text destination.",
+                null,
+            )
+        }
+    }
+
     fun close() {
         exportDirectory.listFiles()?.forEach(File::delete)
         exportDirectory.delete()
@@ -116,6 +139,12 @@ class ImageExportProcessor(
     }
 
     private fun renderJpeg(source: File, output: File, quarterTurns: Int) {
+        if (quarterTurns == 0) {
+            source.inputStream().use { input ->
+                output.outputStream().use(input::copyTo)
+            }
+            return
+        }
         val decoded = requireNotNull(
             BitmapFactory.decodeFile(
                 source.path,
@@ -151,5 +180,6 @@ class ImageExportProcessor(
 
     private companion object {
         const val MAXIMUM_PAGE_COUNT = 1000
+        const val MAXIMUM_SHARED_TEXT_LENGTH = 250_000
     }
 }

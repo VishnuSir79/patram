@@ -5,8 +5,10 @@ import 'package:patram/core/security/secure_storage.dart';
 import 'package:patram/features/premium/data/repositories/ed25519_entitlement_receipt_verifier.dart';
 import 'package:patram/features/premium/data/repositories/encrypted_premium_access_repository.dart';
 import 'package:patram/features/premium/data/repositories/google_play_billing_repository.dart';
+import 'package:patram/features/premium/data/repositories/google_play_integrity_repository.dart';
 import 'package:patram/features/premium/data/repositories/remote_purchase_verification_repository.dart';
 import 'package:patram/features/premium/domain/entities/premium_entitlement.dart';
+import 'package:patram/features/premium/domain/repositories/app_integrity_repository.dart';
 import 'package:patram/features/premium/domain/repositories/billing_repository.dart';
 import 'package:patram/features/premium/domain/repositories/premium_access_repository.dart';
 import 'package:patram/features/premium/domain/repositories/purchase_verification_repository.dart';
@@ -22,8 +24,13 @@ final purchaseVerificationRepositoryProvider =
     Provider<PurchaseVerificationRepository>((ref) {
       return RemotePurchaseVerificationRepository(
         receiptVerifier: ref.watch(entitlementReceiptVerifierProvider),
+        appIntegrity: ref.watch(appIntegrityRepositoryProvider),
       );
     });
+
+final appIntegrityRepositoryProvider = Provider<AppIntegrityRepository>((ref) {
+  return GooglePlayIntegrityRepository();
+});
 
 final premiumAccessRepositoryProvider = Provider<PremiumAccessRepository>((
   ref,
@@ -92,6 +99,13 @@ final class PremiumController extends Notifier<PremiumState> {
         clearFailure: true,
         revision: state.revision + 1,
       );
+      if (_verification.isConfigured) {
+        try {
+          await _verification.prepare();
+        } on PurchaseVerificationFailure {
+          // The verification request retries preparation on demand.
+        }
+      }
       if (!await _billing.isAvailable()) {
         state = state.copyWith(
           status: entitlement.isPremium

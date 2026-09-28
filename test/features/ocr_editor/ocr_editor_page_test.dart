@@ -40,6 +40,14 @@ void main() {
     expect(find.text('Page 1 of 1'), findsOneWidget);
     expect(find.text('Save to Library'), findsOneWidget);
 
+    await tester.tap(find.byIcon(Icons.more_vert_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('Copy this page'), findsOneWidget);
+    expect(find.text('Copy all text'), findsOneWidget);
+    expect(find.text('Share all text'), findsOneWidget);
+    await tester.tapAt(Offset.zero);
+    await tester.pumpAndSettle();
+
     await tester.enterText(
       find.widgetWithText(TextField, 'Editable text'),
       'Corrected invoice text',
@@ -51,6 +59,35 @@ void main() {
 
     expect(savedToLibrary?.pages.single.text, 'Corrected invoice text');
     expect(repository.saved?.pages.single.text, 'Corrected invoice text');
+  });
+
+  testWidgets('does not hand off text when durable save fails', (tester) async {
+    final repository = _Repository(_document(), failSave: true);
+    var handoffCalls = 0;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          ocrEditorRepositoryProvider.overrideWithValue(repository),
+          sessionImageRepositoryProvider.overrideWithValue(
+            const _ImageRepository(),
+          ),
+        ],
+        child: MaterialApp(
+          home: OcrEditorPage(
+            sessionId: 'session-1',
+            onSaveToLibrary: (document) async => handoffCalls += 1,
+            onCreatePdf: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Save to Library'));
+    await tester.pumpAndSettle();
+
+    expect(handoffCalls, isZero);
+    expect(find.text('Changes could not be saved. Try again.'), findsOneWidget);
   });
 }
 
@@ -89,16 +126,22 @@ OcrEditableDocument _document() {
 }
 
 final class _Repository implements OcrEditorRepository {
-  _Repository(this.document);
+  _Repository(this.document, {this.failSave = false});
 
   final OcrEditableDocument document;
+  final bool failSave;
   OcrEditableDocument? saved;
 
   @override
   Future<OcrEditableDocument> load(String sessionId) async => document;
 
   @override
-  Future<void> save(OcrEditableDocument document) async => saved = document;
+  Future<void> save(OcrEditableDocument document) async {
+    if (failSave) {
+      throw StateError('Test persistence failure.');
+    }
+    saved = document;
+  }
 }
 
 final class _ImageRepository implements SessionImageRepository {

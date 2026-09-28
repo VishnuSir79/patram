@@ -35,11 +35,22 @@ val uploadSigningConfigured = uploadSigningValues.all { it != null }
 check(uploadSigningValues.all { it == null } || uploadSigningConfigured) {
     "Patram upload signing is partially configured. Provide all four signing values."
 }
+val releaseTaskRequested = gradle.startParameter.taskNames.any { taskName ->
+    taskName.contains("release", ignoreCase = true)
+}
+check(!releaseTaskRequested || uploadSigningConfigured) {
+    "Patram release builds require a signing keystore. Configure key.properties " +
+        "or all four PATRAM_UPLOAD_* environment variables."
+}
 
 android {
     namespace = "in.patram.app"
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
+
+    buildFeatures {
+        buildConfig = true
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -52,6 +63,7 @@ android {
         targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -95,5 +107,8 @@ dependencies {
     implementation("org.opencv:opencv:4.13.0")
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")
+    implementation("com.google.android.play:integrity:1.6.0")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 }

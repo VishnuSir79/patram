@@ -7,22 +7,22 @@ import 'package:patram/features/scanner/domain/repositories/document_detection_r
 /// Creates an automatic crop while retaining the original for manual review.
 final class CreateCropReview {
   /// Creates the use case from replaceable processing boundaries.
-  const CreateCropReview(this._detectionRepository, this._cropRepository);
+  const CreateCropReview(this._detectionRepository);
 
   final DocumentDetectionRepository _detectionRepository;
-  final DocumentCropRepository _cropRepository;
 
-  /// Detects, corrects, and returns a reviewable proposal.
+  /// Detects a reviewable proposal without blocking on a full-resolution warp.
   Future<CropReviewDraft> call(CapturedPage original) async {
     final analysis = await _detectionRepository.detectCapturedDocument(
       original,
     );
     final corners =
         analysis.detection.corners ?? const DocumentCorners.fallback();
-    final automaticCrop = await _cropRepository.correctPerspective(
-      original: original,
-      corners: corners,
-      quarterTurns: 0,
+    final automaticCrop = PreparedPage(
+      uri: original.uri,
+      source: original.source,
+      createdAt: original.createdAt,
+      imageSize: analysis.imageSize,
     );
     return CropReviewDraft(
       original: original,
@@ -48,7 +48,10 @@ final class ConfirmCropReview {
       throw StateError('Crop corners must form a valid document.');
     }
 
-    final result = draft.wasManuallyAdjusted
+    final needsFullResolutionCorrection =
+        draft.wasManuallyAdjusted ||
+        draft.automaticCrop.uri == draft.original.uri;
+    final result = needsFullResolutionCorrection
         ? await _cropRepository.correctPerspective(
             original: draft.original,
             corners: draft.corners,
@@ -56,7 +59,8 @@ final class ConfirmCropReview {
           )
         : draft.automaticCrop;
 
-    if (result.uri != draft.automaticCrop.uri) {
+    if (result.uri != draft.automaticCrop.uri &&
+        draft.automaticCrop.uri != draft.original.uri) {
       await _cropRepository.discardAsset(draft.automaticCrop.uri);
     }
     return result.withSourceProvenance(
@@ -77,7 +81,9 @@ final class DiscardCropReview {
 
   /// Removes the original and automatic crop.
   Future<void> call(CropReviewDraft draft) async {
-    await _cropRepository.discardAsset(draft.automaticCrop.uri);
+    if (draft.automaticCrop.uri != draft.original.uri) {
+      await _cropRepository.discardAsset(draft.automaticCrop.uri);
+    }
     await _cropRepository.discardAsset(draft.original.uri);
   }
 }

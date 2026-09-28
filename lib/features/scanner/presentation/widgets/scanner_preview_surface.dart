@@ -1,16 +1,13 @@
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:patram/app/theme/spacing.dart';
-import 'package:patram/features/scanner/domain/entities/document_detection.dart';
 import 'package:patram/features/scanner/domain/entities/scanner_controls.dart';
-import 'package:patram/features/scanner/presentation/widgets/document_detection_overlay.dart';
 
 /// Camera preview surface with gesture-to-intent translation only.
 class ScannerPreviewSurface extends StatelessWidget {
   /// Creates the preview and optional camera gesture callbacks.
   const ScannerPreviewSurface({
     required this.controller,
-    this.detection,
     this.focusPoint,
     this.onFocus,
     this.onZoomStart,
@@ -21,9 +18,6 @@ class ScannerPreviewSurface extends StatelessWidget {
 
   /// Initialized plugin controller used only to render the preview texture.
   final CameraController controller;
-
-  /// Latest stabilized live document proposal.
-  final DocumentDetection? detection;
 
   /// Most recent normalized focus point.
   final ScannerFocusPoint? focusPoint;
@@ -72,11 +66,6 @@ class ScannerPreviewSurface extends StatelessWidget {
               ColoredBox(color: colors.scrim),
               _CoveringCameraPreview(controller: controller),
               const ScannerFrameOverlay(),
-              if (detection?.corners case final corners?)
-                AnimatedDocumentGuide(
-                  corners: corners,
-                  sourceAspectRatio: _orientedPreviewAspectRatio(controller),
-                ),
               if (focusPoint case final point?)
                 Positioned(
                   left:
@@ -105,14 +94,6 @@ class ScannerPreviewSurface extends StatelessWidget {
       },
     );
   }
-
-  double _orientedPreviewAspectRatio(CameraController controller) {
-    final previewSize = controller.value.previewSize;
-    if (previewSize == null || previewSize.width == 0) {
-      return 3 / 4;
-    }
-    return previewSize.height / previewSize.width;
-  }
 }
 
 class _CoveringCameraPreview extends StatelessWidget {
@@ -127,13 +108,15 @@ class _CoveringCameraPreview extends StatelessWidget {
       return const SizedBox.shrink();
     }
 
-    return ClipRect(
-      child: FittedBox(
-        fit: BoxFit.cover,
-        child: SizedBox(
-          width: previewSize.height,
-          height: previewSize.width,
-          child: CameraPreview(controller),
+    return RepaintBoundary(
+      child: ClipRect(
+        child: FittedBox(
+          fit: BoxFit.cover,
+          child: SizedBox(
+            width: previewSize.height,
+            height: previewSize.width,
+            child: CameraPreview(controller),
+          ),
         ),
       ),
     );

@@ -88,10 +88,33 @@ class PdfExportPage extends ConsumerWidget {
         ),
         onSecondary: controller.discardArtifact,
       ),
-      PdfExportPhase.ready => _ReadyBody(
+      PdfExportPhase.ready when state.artifact != null => _ReadyBody(
         state: state,
         onShare: () => unawaited(controller.share()),
         onPrint: () => unawaited(controller.print()),
+      ),
+      PdfExportPhase.ready => _OutcomeBody(
+        icon: Icons.error_outline_rounded,
+        title: context.patramText(
+          english: 'PDF preview is unavailable',
+          hindi: 'PDF पूर्वावलोकन उपलब्ध नहीं है',
+        ),
+        message: context.patramText(
+          english:
+              'Your approved pages are safe. Generate the PDF again to restore the preview.',
+          hindi:
+              'आपके स्वीकृत पृष्ठ सुरक्षित हैं। पूर्वावलोकन वापस पाने के लिए PDF फिर से बनाएँ।',
+        ),
+        primaryLabel: context.patramText(
+          english: 'Generate Again',
+          hindi: 'फिर से बनाएँ',
+        ),
+        onPrimary: () {
+          controller.discardArtifact();
+          unawaited(controller.generate());
+        },
+        secondaryLabel: context.patramText(english: 'Back', hindi: 'वापस'),
+        onSecondary: onBack,
       ),
       PdfExportPhase.handingOff => const _HandoffBody(),
       PdfExportPhase.handedOff => _OutcomeBody(
@@ -316,10 +339,7 @@ class _ReadyBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final artifact = state.artifact;
-    if (artifact == null) {
-      return const SizedBox.shrink();
-    }
+    final artifact = state.artifact!;
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxl),

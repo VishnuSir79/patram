@@ -86,6 +86,10 @@ String enhancementFilterLabel(
       english: 'Grayscale',
       hindi: 'ग्रे-स्केल',
     ),
+    SessionEnhancementFilter.ultra => context.patramText(
+      english: 'Ultra',
+      hindi: 'अल्ट्रा',
+    ),
     SessionEnhancementFilter.photo => context.patramText(
       english: 'Photo',
       hindi: 'फ़ोटो',

@@ -7,14 +7,14 @@ abstract final class AppColors {
   static const lightSurfaceStrong = Color(0xFFE6E0D8);
   static const lightInk = Color(0xFF211E20);
   static const lightInkMuted = Color(0xFF615B60);
-  static const lightPrimary = Color(0xFF583B52);
-  static const lightPrimaryPressed = Color(0xFF432C3E);
-  static const lightPrimaryContainer = Color(0xFFEADCE5);
-  static const lightOnPrimaryContainer = Color(0xFF3C2437);
-  static const lightAccent = Color(0xFF9A5A38);
+  static const lightPrimary = Color(0xFF0B5D46);
+  static const lightPrimaryPressed = Color(0xFF064535);
+  static const lightPrimaryContainer = Color(0xFFD9F2E8);
+  static const lightOnPrimaryContainer = Color(0xFF073D2D);
+  static const lightAccent = Color(0xFF176B4D);
   static const lightOutline = Color(0xFF7D747A);
   static const lightOutlineSubtle = Color(0xFFC9C2BD);
-  static const lightFocus = Color(0xFF7A4C70);
+  static const lightFocus = Color(0xFF0B7656);
   static const lightSuccess = Color(0xFF2D6A55);
   static const lightWarning = Color(0xFF7A5A13);
   static const lightError = Color(0xFFA33B3E);
@@ -25,15 +25,15 @@ abstract final class AppColors {
   static const darkSurfaceStrong = Color(0xFF352D32);
   static const darkInk = Color(0xFFF4EEF2);
   static const darkInkMuted = Color(0xFFC9BEC5);
-  static const darkPrimary = Color(0xFFD7B8CC);
-  static const darkOnPrimary = Color(0xFF35222F);
-  static const darkPrimaryContainer = Color(0xFF503747);
-  static const darkOnPrimaryContainer = Color(0xFFF3DFEC);
-  static const darkAccent = Color(0xFFE0A27C);
-  static const darkOnAccent = Color(0xFF321508);
+  static const darkPrimary = Color(0xFF93D5B9);
+  static const darkOnPrimary = Color(0xFF003827);
+  static const darkPrimaryContainer = Color(0xFF0C4F3C);
+  static const darkOnPrimaryContainer = Color(0xFFD5F6E8);
+  static const darkAccent = Color(0xFF69C99E);
+  static const darkOnAccent = Color(0xFF003824);
   static const darkOutline = Color(0xFF988B93);
   static const darkOutlineSubtle = Color(0xFF554B50);
-  static const darkFocus = Color(0xFFE1B5D3);
+  static const darkFocus = Color(0xFFA7E5CA);
   static const darkError = Color(0xFFFFB3B5);
   static const darkOnError = Color(0xFF4C0007);
 
@@ -45,8 +45,8 @@ abstract final class AppColors {
     onPrimaryContainer: lightOnPrimaryContainer,
     secondary: lightAccent,
     onSecondary: Colors.white,
-    secondaryContainer: Color(0xFFF3E1D6),
-    onSecondaryContainer: Color(0xFF572D19),
+    secondaryContainer: Color(0xFFD8EFE4),
+    onSecondaryContainer: Color(0xFF0A402E),
     tertiary: lightSuccess,
     onTertiary: Colors.white,
     tertiaryContainer: Color(0xFFDDEDE6),
@@ -69,7 +69,7 @@ abstract final class AppColors {
     scrim: Color(0x99000000),
     inverseSurface: lightInk,
     onInverseSurface: lightCanvas,
-    inversePrimary: Color(0xFFD7B8CC),
+    inversePrimary: darkPrimary,
     surfaceTint: Colors.transparent,
   );
 
@@ -81,8 +81,8 @@ abstract final class AppColors {
     onPrimaryContainer: darkOnPrimaryContainer,
     secondary: darkAccent,
     onSecondary: darkOnAccent,
-    secondaryContainer: Color(0xFF5B3523),
-    onSecondaryContainer: Color(0xFFFFDBCA),
+    secondaryContainer: Color(0xFF155B44),
+    onSecondaryContainer: Color(0xFFD1F5E4),
     tertiary: Color(0xFF88D0B2),
     onTertiary: Color(0xFF003828),
     tertiaryContainer: Color(0xFF174A39),

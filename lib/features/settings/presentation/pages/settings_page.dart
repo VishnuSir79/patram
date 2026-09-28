@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:patram/app/theme/spacing.dart';
@@ -21,6 +22,7 @@ class SettingsPage extends ConsumerWidget {
     this.onPdfMerge,
     this.onSupportAbout,
     this.onErased,
+    this.onDeveloperScannerLab,
     super.key,
   });
 
@@ -30,6 +32,7 @@ class SettingsPage extends ConsumerWidget {
   final VoidCallback? onPdfMerge;
   final VoidCallback? onSupportAbout;
   final VoidCallback? onErased;
+  final VoidCallback? onDeveloperScannerLab;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -348,6 +351,17 @@ class SettingsPage extends ConsumerWidget {
                 SectionHeader(
                   title: context.patramText(english: 'About', hindi: 'परिचय'),
                 ),
+                if (kDebugMode && onDeveloperScannerLab != null)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.science_outlined),
+                    title: const Text('Developer Scanner Lab'),
+                    subtitle: const Text(
+                      'Debug-only scanner geometry and enhancement diagnostics',
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: onDeveloperScannerLab,
+                  ),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.info_outline_rounded),

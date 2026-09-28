@@ -34,7 +34,16 @@ void main() {
       observedAt: DateTime.utc(2026),
     );
 
-    final result = await const OpenCvDocumentEngine().detectFrame(frame);
+    const regionHint = DocumentCorners(
+      topLeft: NormalizedPoint(x: 0.2, y: 0.2),
+      topRight: NormalizedPoint(x: 0.8, y: 0.2),
+      bottomRight: NormalizedPoint(x: 0.8, y: 0.8),
+      bottomLeft: NormalizedPoint(x: 0.2, y: 0.8),
+    );
+    final result = await const OpenCvDocumentEngine().detectFrame(
+      frame,
+      regionHint: regionHint,
+    );
 
     expect(receivedCall?.method, 'detectFrame');
     expect(result?.confidence, 0.86);
@@ -42,6 +51,16 @@ void main() {
     final arguments = receivedCall?.arguments as Map<Object?, Object?>;
     expect(arguments.keys, isNot(contains('path')));
     expect(arguments['luminance'], isA<Uint8List>());
+    expect(arguments['regionHint'], <double>[
+      0.2,
+      0.2,
+      0.8,
+      0.2,
+      0.8,
+      0.8,
+      0.2,
+      0.8,
+    ]);
   });
 
   test('maps captured analysis and perspective-correction results', () async {

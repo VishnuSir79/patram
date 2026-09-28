@@ -114,7 +114,7 @@ class _AppLockGateState extends ConsumerState<AppLockGate>
           ),
       buttonLabel: context.patramText(
         english: 'Unlock Patram',
-        hindi: 'Patram अनलॉक करें',
+        hindi: 'पत्रम् अनलॉक करें',
       ),
       isBusy: lockState.status == AppLockStatus.authenticating,
       onUnlock: () => unawaited(
@@ -159,7 +159,7 @@ class _LockedSurface extends StatelessWidget {
                   ),
                   const SizedBox(height: AppSpacing.xl),
                   Text(
-                    'Patram',
+                    context.patramText(english: 'Patram', hindi: 'पत्रम्'),
                     style: Theme.of(context).textTheme.headlineSmall,
                   ),
                   const SizedBox(height: AppSpacing.sm),

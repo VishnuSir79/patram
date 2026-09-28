@@ -16,6 +16,7 @@ final class BuildEnhancementParameters {
       SessionEnhancementFilter.blackAndWhite => _blackAndWhite,
       SessionEnhancementFilter.grayscale => _grayscale,
       SessionEnhancementFilter.photo => _photo,
+      SessionEnhancementFilter.ultra => _ultra,
     };
   }
 
@@ -30,14 +31,14 @@ final class BuildEnhancementParameters {
     colorSaturation: 0.35,
   );
   static const _magicColor = SessionEnhancementParameters(
-    adaptiveContrast: 0.75,
-    adaptiveBrightness: 0.4,
-    shadowRemoval: 0.55,
-    highlightRecovery: 0.3,
-    noiseReduction: 0.25,
-    backgroundWhitening: 0.6,
-    sharpening: 0.55,
-    colorSaturation: 0.85,
+    adaptiveContrast: 0.68,
+    adaptiveBrightness: 0.44,
+    shadowRemoval: 0.66,
+    highlightRecovery: 0.5,
+    noiseReduction: 0.34,
+    backgroundWhitening: 0.7,
+    sharpening: 0.42,
+    colorSaturation: 0.56,
   );
   static const _color = SessionEnhancementParameters(
     adaptiveContrast: 0.45,
@@ -78,5 +79,15 @@ final class BuildEnhancementParameters {
     backgroundWhitening: 0,
     sharpening: 0.25,
     colorSaturation: 0.5,
+  );
+  static const _ultra = SessionEnhancementParameters(
+    adaptiveContrast: 0.74,
+    adaptiveBrightness: 0.5,
+    shadowRemoval: 0.74,
+    highlightRecovery: 0.62,
+    noiseReduction: 0.42,
+    backgroundWhitening: 0.76,
+    sharpening: 0.55,
+    colorSaturation: 0.43,
   );
 }

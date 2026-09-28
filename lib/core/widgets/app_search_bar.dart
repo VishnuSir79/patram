@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:patram/core/localization/patram_localizations.dart';
 
 /// Patram's reusable search input for searchable content collections.
 ///
@@ -67,6 +68,27 @@ class AppSearchBar extends StatelessWidget {
         decoration: InputDecoration(
           hintText: hintText,
           prefixIcon: const Icon(Icons.search_rounded),
+          suffixIcon: controller == null
+              ? null
+              : ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: controller!,
+                  builder: (context, value, _) {
+                    if (value.text.isEmpty) {
+                      return const SizedBox.shrink();
+                    }
+                    return IconButton(
+                      tooltip: context.patramText(
+                        english: 'Clear search',
+                        hindi: 'खोज हटाएँ',
+                      ),
+                      onPressed: () {
+                        controller!.clear();
+                        onChanged?.call('');
+                      },
+                      icon: const Icon(Icons.close_rounded),
+                    );
+                  },
+                ),
         ),
       ),
     );

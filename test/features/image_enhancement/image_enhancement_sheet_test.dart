@@ -62,6 +62,7 @@ void main() {
     expect(find.text('Auto'), findsOneWidget);
     expect(find.text('Magic Color'), findsOneWidget);
     expect(find.text('Black & White'), findsOneWidget);
+    expect(find.text('Ultra'), findsOneWidget);
 
     await tester.tap(find.text('Magic Color'));
     await tester.pumpAndSettle();

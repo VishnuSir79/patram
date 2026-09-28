@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:patram/app/theme/radius.dart';
 import 'package:patram/app/theme/spacing.dart';
@@ -93,6 +94,45 @@ class _OcrEditorPageState extends ConsumerState<OcrEditorPage> {
             onPressed: state.canRedo ? controller.redo : null,
             icon: const Icon(Icons.redo_rounded),
           ),
+          if (document != null && page != null)
+            PopupMenuButton<_OcrTextAction>(
+              tooltip: context.patramText(
+                english: 'Text actions',
+                hindi: 'पाठ विकल्प',
+              ),
+              onSelected: (action) =>
+                  unawaited(_performTextAction(action, document, page)),
+              itemBuilder: (context) => [
+                PopupMenuItem(
+                  value: _OcrTextAction.copyPage,
+                  child: Text(
+                    context.patramText(
+                      english: 'Copy this page',
+                      hindi: 'यह पृष्ठ कॉपी करें',
+                    ),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: _OcrTextAction.copyDocument,
+                  child: Text(
+                    context.patramText(
+                      english: 'Copy all text',
+                      hindi: 'पूरा पाठ कॉपी करें',
+                    ),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: _OcrTextAction.shareDocument,
+                  child: Text(
+                    context.patramText(
+                      english: 'Share all text',
+                      hindi: 'पूरा पाठ साझा करें',
+                    ),
+                  ),
+                ),
+              ],
+              icon: const Icon(Icons.more_vert_rounded),
+            ),
         ],
       ),
       bottomNavigationBar: document == null
@@ -100,7 +140,7 @@ class _OcrEditorPageState extends ConsumerState<OcrEditorPage> {
           : _BottomActions(
               saving: _savingToLibrary,
               onSave: () => _saveToLibrary(controller, document),
-              onPdf: widget.onCreatePdf,
+              onPdf: () => _createPdf(controller),
             ),
       body: switch (state.status) {
         OcrEditorStatus.idle || OcrEditorStatus.loading => LoadingView(
@@ -190,23 +230,25 @@ class _OcrEditorPageState extends ConsumerState<OcrEditorPage> {
             Expanded(
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  final image = OcrImageLineOverlay(
-                    page: page,
-                    selection: state.selection,
-                    onLineSelected: (index) {
-                      controller.selectLine(index);
-                      final line = page.lines[index].text;
-                      final start = page.text.toLowerCase().indexOf(
-                        line.toLowerCase(),
-                      );
-                      if (start >= 0) {
-                        _textController.selection = TextSelection(
-                          baseOffset: start,
-                          extentOffset: start + line.length,
+                  final image = RepaintBoundary(
+                    child: OcrImageLineOverlay(
+                      page: page,
+                      selection: state.selection,
+                      onLineSelected: (index) {
+                        controller.selectLine(index);
+                        final line = page.lines[index].text;
+                        final start = page.text.toLowerCase().indexOf(
+                          line.toLowerCase(),
                         );
-                        _textFocusNode.requestFocus();
-                      }
-                    },
+                        if (start >= 0) {
+                          _textController.selection = TextSelection(
+                            baseOffset: start,
+                            extentOffset: start + line.length,
+                          );
+                          _textFocusNode.requestFocus();
+                        }
+                      },
+                    ),
                   );
                   final editor = _TextEditor(
                     controller: _textController,
@@ -310,8 +352,12 @@ class _OcrEditorPageState extends ConsumerState<OcrEditorPage> {
       return;
     }
     setState(() => _savingToLibrary = true);
-    await controller.saveNow();
+    final saved = await controller.saveNow();
     if (!mounted) {
+      return;
+    }
+    if (!saved) {
+      setState(() => _savingToLibrary = false);
       return;
     }
     await widget.onSaveToLibrary(
@@ -321,7 +367,70 @@ class _OcrEditorPageState extends ConsumerState<OcrEditorPage> {
       setState(() => _savingToLibrary = false);
     }
   }
+
+  Future<void> _createPdf(OcrEditorController controller) async {
+    final saved = await controller.saveNow();
+    if (mounted && saved) {
+      widget.onCreatePdf();
+    }
+  }
+
+  Future<void> _performTextAction(
+    _OcrTextAction action,
+    OcrEditableDocument document,
+    OcrEditablePage page,
+  ) async {
+    final allText = document.pages
+        .map((editablePage) => editablePage.text.trim())
+        .where((text) => text.isNotEmpty)
+        .join('\n\n');
+    try {
+      switch (action) {
+        case _OcrTextAction.copyPage:
+          await Clipboard.setData(ClipboardData(text: page.text));
+        case _OcrTextAction.copyDocument:
+          await Clipboard.setData(ClipboardData(text: allText));
+        case _OcrTextAction.shareDocument:
+          await ref
+              .read(ocrTextExportRepositoryProvider)
+              .shareText(title: document.title, text: allText);
+      }
+      if (!mounted || action == _OcrTextAction.shareDocument) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            context.patramText(
+              english: action == _OcrTextAction.copyPage
+                  ? 'Page text copied.'
+                  : 'Document text copied.',
+              hindi: action == _OcrTextAction.copyPage
+                  ? 'पृष्ठ का पाठ कॉपी हो गया।'
+                  : 'दस्तावेज़ का पाठ कॉपी हो गया।',
+            ),
+          ),
+        ),
+      );
+    } on Object {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            context.patramText(
+              english: 'The text could not be handed off.',
+              hindi: 'पाठ साझा नहीं किया जा सका।',
+            ),
+          ),
+        ),
+      );
+    }
+  }
 }
+
+enum _OcrTextAction { copyPage, copyDocument, shareDocument }
 
 class _TextEditor extends StatelessWidget {
   const _TextEditor({
@@ -379,6 +488,9 @@ class _TextEditor extends StatelessWidget {
                 minLines: null,
                 textAlignVertical: TextAlignVertical.top,
                 keyboardType: TextInputType.multiline,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodyLarge?.copyWith(height: 1.55),
                 decoration: InputDecoration(
                   labelText: context.patramText(
                     english: 'Editable text',

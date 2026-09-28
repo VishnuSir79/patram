@@ -33,7 +33,7 @@ final imageEnhancementControllerProvider =
 
 /// Coordinates recipes, rendering, batching, and atomic session commits.
 final class ImageEnhancementController extends Notifier<ImageEnhancementState> {
-  static const previewMaximumDimension = 1600;
+  static const previewMaximumDimension = 1280;
 
   late ImageEnhancementRepository _repository;
   late BuildEnhancementParameters _buildParameters;

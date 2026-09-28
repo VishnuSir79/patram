@@ -53,8 +53,17 @@ final class WelcomePage extends ConsumerWidget {
                   ),
                   const SizedBox(height: AppSpacing.xl),
                   Text(
-                    'Patram (पत्रम्)',
+                    context.patramText(english: 'Patram', hindi: 'पत्रम्'),
                     style: Theme.of(context).textTheme.displaySmall,
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  Text(
+                    context.patramText(
+                      english: 'Every Document Has A Story.',
+                      hindi: 'हर दस्तावेज़ की अपनी कहानी है।',
+                    ),
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.titleMedium,
                   ),
                   const SizedBox(height: AppSpacing.sm),
                   Text(

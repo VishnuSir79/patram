@@ -90,7 +90,7 @@ final class CropReviewDraft {
   /// Current user-visible crop corners in oriented image coordinates.
   final DocumentCorners corners;
 
-  /// Initial flattened result produced automatically after capture.
+  /// Automatic crop derivative, or the retained source until confirmation.
   final PreparedPage automaticCrop;
 
   /// Clockwise rotation applied during review.

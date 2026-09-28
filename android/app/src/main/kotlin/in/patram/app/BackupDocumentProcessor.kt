@@ -184,12 +184,28 @@ class BackupDocumentProcessor(
     }
 
     private fun retainGrant(uri: Uri, data: Intent?) {
-        val flags = data?.flags?.and(
-            Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-        ) ?: return
+        val grantedFlags = data?.flags ?: return
         try {
-            activity.contentResolver.takePersistableUriPermission(uri, flags)
+            when {
+                grantedFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0 &&
+                    grantedFlags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0 ->
+                    activity.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                    )
+                grantedFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0 ->
+                    activity.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                grantedFlags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0 ->
+                    activity.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                    )
+                else -> return
+            }
         } catch (_: SecurityException) {
             // A one-time document grant is sufficient for this explicit handoff.
         }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:patram/features/scanner/domain/entities/captured_page.dart';
@@ -34,6 +35,42 @@ void main() {
     expect(harness.state.previewRevision, 1);
   });
 
+  test('starts and cancels auto capture from stable edge proposals', () async {
+    final scanner = _FakeScannerRepository();
+    final detection = _FakeDetectionRepository();
+    final harness = _ScannerHarness(scanner, detection, _FakeCropRepository());
+    addTearDown(harness.dispose);
+    await harness.waitForStatus(ScannerStatus.ready);
+
+    for (var index = 0; index < 3; index += 1) {
+      detection.emit(
+        DocumentDetection(
+          corners: _detectedCorners,
+          confidence: 0.9,
+          observedAt: DateTime.utc(2026, 7, 30, 12, 0, index),
+        ),
+      );
+    }
+    await harness.waitUntil(() => harness.state.autoCaptureCountdown == 3);
+
+    detection.emit(
+      DocumentDetection(
+        corners: const DocumentCorners(
+          topLeft: NormalizedPoint(x: 0.2, y: 0.12),
+          topRight: NormalizedPoint(x: 0.8, y: 0.12),
+          bottomRight: NormalizedPoint(x: 0.8, y: 0.88),
+          bottomLeft: NormalizedPoint(x: 0.2, y: 0.88),
+        ),
+        confidence: 0.9,
+        observedAt: DateTime.utc(2026, 7, 30, 12, 1),
+      ),
+    );
+    await harness.waitUntil(() => harness.state.autoCaptureCountdown == null);
+
+    expect(harness.state.status, ScannerStatus.ready);
+    expect(scanner.captureInvocations, 0);
+  });
+
   test('coordinates flash, zoom, focus, and camera switching', () async {
     final scanner = _FakeScannerRepository();
     final detection = _FakeDetectionRepository();
@@ -64,6 +101,24 @@ void main() {
     expect(harness.state.previewRevision, 2);
   });
 
+  test('releases and reacquires camera across background lifecycle', () async {
+    final scanner = _FakeScannerRepository();
+    final detection = _FakeDetectionRepository();
+    final harness = _ScannerHarness(scanner, detection, _FakeCropRepository());
+    addTearDown(harness.dispose);
+    await harness.waitForStatus(ScannerStatus.ready);
+
+    await harness.controller.handleLifecycleState(AppLifecycleState.paused);
+    expect(harness.state.status, ScannerStatus.suspended);
+    expect(scanner.pauseInvocations, 1);
+    expect(detection.stopInvocations, 1);
+
+    await harness.controller.handleLifecycleState(AppLifecycleState.resumed);
+    expect(harness.state.status, ScannerStatus.ready);
+    expect(scanner.startInvocations, 2);
+    expect(detection.startInvocations, 2);
+  });
+
   test('retains original through manual crop and session handoff', () async {
     final scanner = _FakeScannerRepository();
     final detection = _FakeDetectionRepository();
@@ -74,7 +129,7 @@ void main() {
 
     await harness.controller.capture();
     expect(harness.state.status, ScannerStatus.reviewingCrop);
-    expect(crop.correctionInvocations, 1);
+    expect(crop.correctionInvocations, 0);
     expect(crop.discarded, isEmpty);
     expect(harness.state.cropDraft?.original.uri, _capturedPage.uri);
 
@@ -87,9 +142,9 @@ void main() {
 
     expect(harness.state.status, ScannerStatus.ready);
     expect(harness.state.batch.pages, hasLength(1));
-    expect(crop.correctionInvocations, 2);
+    expect(crop.correctionInvocations, 1);
     expect(crop.discarded, isNot(contains(_capturedPage.uri)));
-    expect(crop.discarded, contains(Uri.parse('file:///crop-1.jpg')));
+    expect(crop.discarded, isEmpty);
     expect(harness.state.batch.pages.single.originalUri, _capturedPage.uri);
     expect(harness.state.batch.pages.single.hasOriginalProvenance, isTrue);
     expect(scanner.startInvocations, 2);
@@ -119,25 +174,54 @@ void main() {
     expect(harness.state.batch.pages, hasLength(2));
   });
 
-  test('cleans up an original when automatic crop preparation fails', () async {
+  test('retains order across 20 consecutive capture cycles', () async {
     final scanner = _FakeScannerRepository();
     final detection = _FakeDetectionRepository();
-    const failure = ScannerFailure(
-      kind: ScannerFailureKind.cropFailed,
-      code: 'perspective_correction_failed',
-    );
-    final crop = _FakeCropRepository(correctionFailure: failure);
+    final crop = _FakeCropRepository();
     final harness = _ScannerHarness(scanner, detection, crop);
     addTearDown(harness.dispose);
     await harness.waitForStatus(ScannerStatus.ready);
 
-    await harness.controller.capture();
+    for (var index = 0; index < 20; index += 1) {
+      await harness.controller.capture();
+      await harness.controller.confirmCrop();
+    }
 
-    expect(harness.state.status, ScannerStatus.ready);
-    expect(harness.state.failure, failure);
-    expect(crop.discarded, [_capturedPage.uri]);
-    expect(scanner.startInvocations, 2);
+    expect(harness.state.batch.pages, hasLength(20));
+    expect(
+      harness.state.batch.pages.map((page) => page.uri),
+      List.generate(20, (index) => Uri.parse('file:///crop-${index + 1}.jpg')),
+    );
+    expect(scanner.captureInvocations, 20);
+    expect(scanner.startInvocations, 21);
   });
+
+  test(
+    'keeps crop review retryable when perspective correction fails',
+    () async {
+      final scanner = _FakeScannerRepository();
+      final detection = _FakeDetectionRepository();
+      const failure = ScannerFailure(
+        kind: ScannerFailureKind.cropFailed,
+        code: 'perspective_correction_failed',
+      );
+      final crop = _FakeCropRepository(correctionFailure: failure);
+      final harness = _ScannerHarness(scanner, detection, crop);
+      addTearDown(harness.dispose);
+      await harness.waitForStatus(ScannerStatus.ready);
+
+      await harness.controller.capture();
+      expect(harness.state.status, ScannerStatus.reviewingCrop);
+
+      await harness.controller.confirmCrop();
+
+      expect(harness.state.status, ScannerStatus.reviewingCrop);
+      expect(harness.state.failure, failure);
+      expect(crop.discarded, isEmpty);
+      expect(harness.state.cropDraft?.original.uri, _capturedPage.uri);
+      expect(scanner.startInvocations, 1);
+    },
+  );
 
   test(
     'surfaces camera permission denial as a typed blocking failure',
@@ -279,6 +363,7 @@ class _FakeScannerRepository implements ScannerRepository {
   int startInvocations = 0;
   int pauseInvocations = 0;
   int recoveryInvocations = 0;
+  int captureInvocations = 0;
   String? preferredCameraId;
   ScannerFlashMode flashMode = ScannerFlashMode.off;
   double zoom = 1;
@@ -319,7 +404,10 @@ class _FakeScannerRepository implements ScannerRepository {
   }
 
   @override
-  Future<CapturedPage> capturePage() async => _capturedPage;
+  Future<CapturedPage> capturePage() async {
+    captureInvocations += 1;
+    return _capturedPage;
+  }
 
   @override
   Future<CapturedPage?> importPage() async {
@@ -346,6 +434,10 @@ class _FakeDetectionRepository implements DocumentDetectionRepository {
 
   int startInvocations = 0;
   int stopInvocations = 0;
+
+  void emit(DocumentDetection detection) {
+    _controller.add(detection);
+  }
 
   @override
   Stream<DocumentDetection> get liveDetections => _controller.stream;

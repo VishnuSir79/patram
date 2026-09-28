@@ -173,13 +173,36 @@ final class FileLibraryRepository
           'The library document is invalid or already exists.',
         );
       }
+      return _createUnlocked(draft, title);
+    });
+  }
+
+  @override
+  Future<LibraryDocument> save(LibraryDocumentDraft draft) {
+    return _exclusive(() async {
+      await _ensureLoaded();
+      _validateId(draft.documentId);
+      final title = draft.title.trim();
+      if (title.isEmpty || draft.pages.isEmpty) {
+        throw ArgumentError('The library document is invalid.');
+      }
+      final current = _documents[draft.documentId];
+      if (current == null) {
+        return _createUnlocked(draft, title);
+      }
+
+      final revision =
+          '${draft.createdAt.toUtc().microsecondsSinceEpoch}_$_restoreSequence';
+      _restoreSequence += 1;
       final createdPages = <LibraryDocumentPage>[];
       final createdAssetIds = <String>[];
+      var committed = false;
       try {
         for (final entry in draft.pages.indexed) {
           final index = entry.$1;
           final input = entry.$2;
-          final prefix = 'library/${draft.documentId}/${input.pageId}';
+          final prefix =
+              'library/${draft.documentId}/revision_$revision/${input.pageId}';
           final originalId = '$prefix/original';
           final original = await _storage.protectFile(
             source: input.originalImage.uri,
@@ -216,31 +239,37 @@ final class FileLibraryRepository
             ),
           );
         }
-        final document = LibraryDocument(
-          documentId: draft.documentId,
+        final updated = LibraryDocument(
+          documentId: current.documentId,
           title: title,
-          createdAt: draft.createdAt.toUtc(),
+          createdAt: current.createdAt,
           updatedAt: draft.createdAt.toUtc(),
-          lastOpenedAt: null,
-          isFavorite: false,
-          trashedAt: null,
+          lastOpenedAt: current.lastOpenedAt,
+          isFavorite: current.isFavorite,
+          trashedAt: current.trashedAt,
           tags: draft.tags,
           pages: createdPages,
         );
-        _documents[document.documentId] = document;
+        _documents[updated.documentId] = updated;
         try {
           await _writeIndex();
         } on Object {
-          _documents.remove(document.documentId);
+          _documents[current.documentId] = current;
+          rethrow;
+        }
+        committed = true;
+        try {
+          await _deleteDocumentAssets(current);
+        } on Object {
+          // The committed index is authoritative. Stale encrypted assets are
+          // safer than deleting the newly committed document revision.
+        }
+        return updated;
+      } on Object {
+        if (!committed) {
           for (final assetId in createdAssetIds) {
             await _storage.deleteAsset(assetId);
           }
-          rethrow;
-        }
-        return document;
-      } on Object {
-        for (final assetId in createdAssetIds) {
-          await _storage.deleteAsset(assetId);
         }
         rethrow;
       }
@@ -379,6 +408,80 @@ final class FileLibraryRepository
         await _deleteDocumentAssets(document);
       }
     });
+  }
+
+  Future<LibraryDocument> _createUnlocked(
+    LibraryDocumentDraft draft,
+    String title,
+  ) async {
+    final createdPages = <LibraryDocumentPage>[];
+    final createdAssetIds = <String>[];
+    try {
+      for (final entry in draft.pages.indexed) {
+        final index = entry.$1;
+        final input = entry.$2;
+        final prefix = 'library/${draft.documentId}/${input.pageId}';
+        final originalId = '$prefix/original';
+        final original = await _storage.protectFile(
+          source: input.originalImage.uri,
+          assetId: originalId,
+          deleteSource: false,
+        );
+        createdAssetIds.add(originalId);
+        final approved = input.originalImage.uri == input.approvedImage.uri
+            ? original
+            : await _storage.protectFile(
+                source: input.approvedImage.uri,
+                assetId: '$prefix/approved',
+                deleteSource: false,
+              );
+        if (approved.assetId != original.assetId) {
+          createdAssetIds.add(approved.assetId);
+        }
+        createdPages.add(
+          LibraryDocumentPage(
+            pageId: input.pageId,
+            pageIndex: index,
+            originalImage: SessionImageReference(
+              uri: original.uri,
+              width: input.originalImage.width,
+              height: input.originalImage.height,
+            ),
+            approvedImage: SessionImageReference(
+              uri: approved.uri,
+              width: input.approvedImage.width,
+              height: input.approvedImage.height,
+            ),
+            rotationQuarterTurns: input.rotationQuarterTurns,
+            ocrText: input.ocrText,
+          ),
+        );
+      }
+      final document = LibraryDocument(
+        documentId: draft.documentId,
+        title: title,
+        createdAt: draft.createdAt.toUtc(),
+        updatedAt: draft.createdAt.toUtc(),
+        lastOpenedAt: null,
+        isFavorite: false,
+        trashedAt: null,
+        tags: draft.tags,
+        pages: createdPages,
+      );
+      _documents[document.documentId] = document;
+      try {
+        await _writeIndex();
+      } on Object {
+        _documents.remove(document.documentId);
+        rethrow;
+      }
+      return document;
+    } on Object {
+      for (final assetId in createdAssetIds) {
+        await _storage.deleteAsset(assetId);
+      }
+      rethrow;
+    }
   }
 
   Future<LibraryDocument> _change(

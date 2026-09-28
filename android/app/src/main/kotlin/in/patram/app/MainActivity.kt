@@ -4,7 +4,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.WindowManager
-import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -12,41 +11,56 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterFragmentActivity() {
+    private val cameraAnalysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val visionExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var developerScannerLabProcessor: DeveloperScannerLabProcessor? = null
     private var ocrProcessor: OcrProcessor? = null
+    private var imageEnhancementProcessor: ImageEnhancementProcessor? = null
     private var secureStorageProcessor: SecureStorageProcessor? = null
     private var backupDocumentProcessor: BackupDocumentProcessor? = null
     private var imageExportProcessor: ImageExportProcessor? = null
     private var pdfMergeProcessor: PdfMergeProcessor? = null
+    private var playIntegrityProcessor: PlayIntegrityProcessor? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        applySecureContentPolicy(secureContent = false)
         backupDocumentProcessor = BackupDocumentProcessor(
             this,
             visionExecutor,
             mainHandler,
         )
         imageExportProcessor = ImageExportProcessor(this, visionExecutor)
-        PDFBoxResourceLoader.init(applicationContext)
         pdfMergeProcessor = PdfMergeProcessor(this, visionExecutor)
+        playIntegrityProcessor = PlayIntegrityProcessor(this)
+    }
+
+    private fun applySecureContentPolicy(secureContent: Boolean) {
+        if (secureContent) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val processor = DocumentVisionProcessor()
         val enhancementProcessor = ImageEnhancementProcessor(filesDir)
-        val pageOcrProcessor = OcrProcessor()
         val storageProcessor = SecureStorageProcessor(this)
-        ocrProcessor = pageOcrProcessor
+        imageEnhancementProcessor = enhancementProcessor
         secureStorageProcessor = storageProcessor
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             DOCUMENT_VISION_CHANNEL,
         ).setMethodCallHandler { call, result ->
-            visionExecutor.execute {
+            val executor = if (call.method == "detectFrame") {
+                cameraAnalysisExecutor
+            } else {
+                visionExecutor
+            }
+            executor.execute {
                 try {
                     val response = when (call.method) {
                         "detectFrame" -> processor.detectFrame(
@@ -56,6 +70,7 @@ class MainActivity : FlutterFragmentActivity() {
                             rowStride = requireNotNull(call.argument<Int>("rowStride")),
                             rotationDegrees = requireNotNull(call.argument<Int>("rotationDegrees")),
                             mirrored = requireNotNull(call.argument<Boolean>("mirrored")),
+                            regionHint = call.argument<List<Double>>("regionHint"),
                         )
                         "detectImage" -> processor.detectImage(
                             path = requireNotNull(call.argument<String>("path")),
@@ -185,6 +200,11 @@ class MainActivity : FlutterFragmentActivity() {
                         ),
                         result = result,
                     )
+                    "shareText" -> exports.shareText(
+                        title = requireNotNull(call.argument<String>("title")),
+                        text = requireNotNull(call.argument<String>("text")),
+                        result = result,
+                    )
                     else -> result.notImplemented()
                 }
             } catch (_: Exception) {
@@ -239,7 +259,7 @@ class MainActivity : FlutterFragmentActivity() {
         ).setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
-                    "recognizePage" -> pageOcrProcessor.recognizePage(
+                    "recognizePage" -> getOrCreateOcrProcessor().recognizePage(
                         requestId = requireNotNull(call.argument<String>("requestId")),
                         path = requireNotNull(call.argument<String>("path")),
                         rotationDegrees = requireNotNull(
@@ -259,9 +279,10 @@ class MainActivity : FlutterFragmentActivity() {
                         },
                     )
                     "cancelOcr" -> {
-                        val cancelled = pageOcrProcessor.cancel(
-                            requireNotNull(call.argument<String>("requestId")),
+                        val requestId = requireNotNull(
+                            call.argument<String>("requestId"),
                         )
+                        val cancelled = ocrProcessor?.cancel(requestId) ?: false
                         result.success(cancelled)
                     }
                     else -> result.notImplemented()
@@ -370,6 +391,70 @@ class MainActivity : FlutterFragmentActivity() {
                 )
             }
         }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            PLAY_INTEGRITY_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            val integrity = playIntegrityProcessor
+            if (integrity == null) {
+                result.error(
+                    "play_integrity_unavailable",
+                    "Google Play Integrity is unavailable.",
+                    null,
+                )
+                return@setMethodCallHandler
+            }
+            try {
+                val cloudProjectNumber = requireNotNull(
+                    call.argument<Number>("cloudProjectNumber"),
+                ).toLong()
+                when (call.method) {
+                    "prepare" -> integrity.prepare(
+                        cloudProjectNumber = cloudProjectNumber,
+                        onSuccess = { mainHandler.post { result.success(null) } },
+                        onFailure = { code ->
+                            mainHandler.post {
+                                result.error(
+                                    "play_integrity_prepare_failed",
+                                    "Google Play Integrity preparation failed.",
+                                    code,
+                                )
+                            }
+                        },
+                    )
+                    "requestToken" -> integrity.requestToken(
+                        cloudProjectNumber = cloudProjectNumber,
+                        requestHash = requireNotNull(
+                            call.argument<String>("requestHash"),
+                        ),
+                        onSuccess = { token ->
+                            mainHandler.post { result.success(token) }
+                        },
+                        onFailure = { code ->
+                            mainHandler.post {
+                                result.error(
+                                    "play_integrity_request_failed",
+                                    "Google Play Integrity request failed.",
+                                    code,
+                                )
+                            }
+                        },
+                    )
+                    else -> result.notImplemented()
+                }
+            } catch (_: Exception) {
+                result.error(
+                    "play_integrity_invalid_arguments",
+                    "The Google Play Integrity request was invalid.",
+                    null,
+                )
+            }
+        }
+    }
+
+    @Synchronized
+    private fun getOrCreateOcrProcessor(): OcrProcessor {
+        return ocrProcessor ?: OcrProcessor().also { ocrProcessor = it }
     }
 
     override fun onDestroy() {
@@ -377,6 +462,8 @@ class MainActivity : FlutterFragmentActivity() {
         developerScannerLabProcessor = null
         ocrProcessor?.close()
         ocrProcessor = null
+        imageEnhancementProcessor?.close()
+        imageEnhancementProcessor = null
         secureStorageProcessor?.clearDecryptedFiles()
         secureStorageProcessor = null
         backupDocumentProcessor?.close()
@@ -385,6 +472,9 @@ class MainActivity : FlutterFragmentActivity() {
         imageExportProcessor = null
         pdfMergeProcessor?.close()
         pdfMergeProcessor = null
+        playIntegrityProcessor?.close()
+        playIntegrityProcessor = null
+        cameraAnalysisExecutor.shutdownNow()
         visionExecutor.shutdownNow()
         super.onDestroy()
     }
@@ -428,5 +518,6 @@ class MainActivity : FlutterFragmentActivity() {
         const val BACKUP_DOCUMENT_CHANNEL = "in.patram.app/backup_documents"
         const val IMAGE_EXPORT_CHANNEL = "in.patram.app/image_export"
         const val PDF_MERGE_CHANNEL = "in.patram.app/pdf_merge"
+        const val PLAY_INTEGRITY_CHANNEL = "in.patram.app/play_integrity"
     }
 }

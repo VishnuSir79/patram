@@ -149,6 +149,11 @@ final class _EmptyLibraryRepository implements LibraryRepository {
   }
 
   @override
+  Future<LibraryDocument> save(LibraryDocumentDraft draft) {
+    throw UnimplementedError();
+  }
+
+  @override
   Future<void> delete(String documentId) {
     throw UnimplementedError();
   }

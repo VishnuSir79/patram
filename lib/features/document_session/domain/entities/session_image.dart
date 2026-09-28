@@ -98,6 +98,7 @@ enum SessionEnhancementFilter {
   blackAndWhite,
   grayscale,
   photo,
+  ultra,
 }
 
 /// Algorithm inputs retained independently from immutable image derivatives.

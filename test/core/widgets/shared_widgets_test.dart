@@ -16,12 +16,15 @@ void main() {
     tester,
   ) async {
     var query = '';
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
 
     await tester.pumpWidget(
       _WidgetHost(
         child: AppSearchBar(
           hintText: 'Search your documents',
           semanticLabel: 'Search documents',
+          controller: controller,
           onChanged: (value) => query = value,
         ),
       ),
@@ -30,6 +33,10 @@ void main() {
     expect(find.bySemanticsLabel('Search documents'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'passport');
     expect(query, 'passport');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Clear search'));
+    expect(query, isEmpty);
+    expect(controller.text, isEmpty);
   });
 
   testWidgets('buttons expose accessible states and invoke actions', (

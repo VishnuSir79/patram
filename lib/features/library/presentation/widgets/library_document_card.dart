@@ -6,20 +6,24 @@ import 'package:patram/features/document_session/domain/repositories/session_ima
 import 'package:patram/features/document_session/presentation/widgets/session_image_view.dart';
 import 'package:patram/features/library/domain/entities/library_document.dart';
 
-enum LibraryDocumentAction { rename, duplicate, favorite, delete }
+enum LibraryDocumentAction { share, rename, duplicate, favorite, delete }
 
 class LibraryDocumentCard extends StatelessWidget {
   const LibraryDocumentCard({
     required this.document,
     required this.isGrid,
+    required this.selected,
     required this.onOpen,
+    required this.onLongPress,
     required this.onAction,
     super.key,
   });
 
   final LibraryDocument document;
   final bool isGrid;
+  final bool selected;
   final VoidCallback onOpen;
+  final VoidCallback onLongPress;
   final ValueChanged<LibraryDocumentAction> onAction;
 
   @override
@@ -56,11 +60,14 @@ class LibraryDocumentCard extends StatelessWidget {
         english: '${document.title}, $pageLabel, updated $date',
         hindi: '${document.title}, $pageLabel, $date को अपडेट किया गया',
       ),
+      selected: selected,
       onTap: onOpen,
       child: Card(
+        color: selected ? theme.colorScheme.secondaryContainer : null,
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onOpen,
+          onLongPress: onLongPress,
           child: isGrid
               ? Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -156,6 +163,12 @@ class _Details extends StatelessWidget {
             ),
             onSelected: onAction,
             itemBuilder: (context) => [
+              PopupMenuItem(
+                value: LibraryDocumentAction.share,
+                child: Text(
+                  context.patramText(english: 'Share', hindi: 'साझा करें'),
+                ),
+              ),
               PopupMenuItem(
                 value: LibraryDocumentAction.rename,
                 child: Text(

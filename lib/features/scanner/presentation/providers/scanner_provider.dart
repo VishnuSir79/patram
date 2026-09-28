@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:camera/camera.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:patram/core/diagnostics/pipeline_timing.dart';
 import 'package:patram/core/security/secure_storage.dart';
 import 'package:patram/features/scanner/data/datasources/camera_data_source.dart';
 import 'package:patram/features/scanner/data/datasources/camera_plugin_data_source.dart';
@@ -147,6 +149,14 @@ final class ScannerController extends Notifier<ScannerState> {
   double? _zoomGestureStart;
   double? _pendingZoom;
   bool _zoomWriteActive = false;
+  Timer? _autoCaptureTimer;
+  DocumentCorners? _autoCaptureAnchor;
+  var _stableDetectionFrames = 0;
+
+  static const _autoCaptureStart = 3;
+  static const _stableFrameRequirement = 3;
+  static const _maximumStableCornerMovement = 0.025;
+  static const _maximumDetectionAge = Duration(milliseconds: 1200);
 
   @override
   ScannerState build() {
@@ -165,7 +175,7 @@ final class ScannerController extends Notifier<ScannerState> {
     _focusAtPoint = FocusScannerAtPoint(_scannerRepository);
     _startLiveDetection = StartLiveDocumentDetection(_detectionRepository);
     _stopLiveDetection = StopLiveDocumentDetection(_detectionRepository);
-    _createCropReview = CreateCropReview(_detectionRepository, cropRepository);
+    _createCropReview = CreateCropReview(_detectionRepository);
     _confirmCropReview = ConfirmCropReview(cropRepository);
     _discardCropReview = DiscardCropReview(cropRepository);
     _discardScannerAsset = DiscardScannerAsset(cropRepository);
@@ -174,6 +184,7 @@ final class ScannerController extends Notifier<ScannerState> {
     )().listen(_handleDetection);
 
     ref.onDispose(() {
+      _autoCaptureTimer?.cancel();
       unawaited(_detectionSubscription.cancel());
       unawaited(_disposeResources());
     });
@@ -185,6 +196,7 @@ final class ScannerController extends Notifier<ScannerState> {
 
   /// Starts the scanner and recovers a system-picker result when present.
   Future<void> initialize({String? preferredCameraId}) async {
+    _cancelAutoCapture();
     state = state.copyWith(
       status: ScannerStatus.initializing,
       failure: null,
@@ -233,11 +245,25 @@ final class ScannerController extends Notifier<ScannerState> {
     if (!state.controlsEnabled) {
       return;
     }
-    state = state.copyWith(status: ScannerStatus.capturing, failure: null);
+    _cancelAutoCapture();
+    state = state.copyWith(
+      status: ScannerStatus.capturing,
+      failure: null,
+      autoCaptureCountdown: null,
+    );
     try {
-      await _stopLiveDetection();
-      final page = await _capturePage();
-      await _beginCropReview(page, detectionAlreadyStopped: true);
+      await PipelineTiming.measure<void>(
+        'scanner.capture.stop_live_detection',
+        _stopLiveDetection.call,
+      );
+      final page = await PipelineTiming.measure(
+        'scanner.capture.camera_capture',
+        _capturePage.call,
+      );
+      await PipelineTiming.measure<void>(
+        'scanner.capture.prepare_crop_review',
+        () => _beginCropReview(page, detectionAlreadyStopped: true),
+      );
     } on ScannerFailure catch (failure) {
       await _recoverCameraAfterFailure(failure);
     }
@@ -250,6 +276,7 @@ final class ScannerController extends Notifier<ScannerState> {
       return;
     }
 
+    _cancelAutoCapture();
     _externalPickerActive = true;
     state = state.copyWith(status: ScannerStatus.importing, failure: null);
     await _stopDetectionSafely();
@@ -342,14 +369,24 @@ final class ScannerController extends Notifier<ScannerState> {
     }
     state = state.copyWith(status: ScannerStatus.confirmingCrop, failure: null);
     try {
-      final confirmed = await _confirmCropReview(draft);
-      final page = await _recoveryRepository.securePreparedPage(confirmed);
+      final confirmed = await PipelineTiming.measure(
+        'scanner.crop.confirm',
+        () => _confirmCropReview(draft),
+      );
+      final page = await PipelineTiming.measure(
+        'scanner.page.secure',
+        () => _recoveryRepository.securePreparedPage(confirmed),
+      );
       if (!ref.mounted) {
         return;
       }
       final batch = state.batch.add(page);
-      await _recoveryRepository.save(
-        ScannerRecoverySnapshot(batch: batch, cropDraft: null),
+      await PipelineTiming.measure<void>(
+        'scanner.page.persist_recovery',
+        () => _recoveryRepository.save(
+          ScannerRecoverySnapshot(batch: batch, cropDraft: null),
+        ),
+        pageCount: batch.pages.length,
       );
       if (!batch.canAddPage) {
         state = state.copyWith(
@@ -359,7 +396,11 @@ final class ScannerController extends Notifier<ScannerState> {
         );
         return;
       }
-      await _resumeCamera(batch: batch);
+      await PipelineTiming.measure<void>(
+        'scanner.page.resume_camera',
+        () => _resumeCamera(batch: batch),
+        pageCount: batch.pages.length,
+      );
     } on ScannerFailure catch (failure) {
       if (!ref.mounted) {
         return;
@@ -378,8 +419,17 @@ final class ScannerController extends Notifier<ScannerState> {
             state.status != ScannerStatus.pageLimitReached)) {
       return;
     }
-    await _stopDetectionSafely();
-    await _pauseScannerSafely();
+    _cancelAutoCapture();
+    await PipelineTiming.measure<void>(
+      'scanner.session.stop_live_detection',
+      _stopDetectionSafely,
+      pageCount: state.batch.pages.length,
+    );
+    await PipelineTiming.measure<void>(
+      'scanner.session.pause_camera',
+      _pauseScannerSafely,
+      pageCount: state.batch.pages.length,
+    );
     if (ref.mounted) {
       state = state.copyWith(
         status: ScannerStatus.completed,
@@ -389,7 +439,13 @@ final class ScannerController extends Notifier<ScannerState> {
     }
   }
 
-  Future<void> clearRecovery() => _recoveryRepository.clear();
+  Future<void> clearRecovery() {
+    return PipelineTiming.measure<void>(
+      'scanner.session.clear_recovery',
+      _recoveryRepository.clear,
+      pageCount: state.batch.pages.length,
+    );
+  }
 
   /// Toggles continuous flash when supported by the active camera.
   Future<void> toggleFlash() async {
@@ -401,6 +457,7 @@ final class ScannerController extends Notifier<ScannerState> {
       return;
     }
 
+    _cancelAutoCapture();
     _controlOperationActive = true;
     try {
       final flashMode = await _toggleFlash(session.flashMode);
@@ -434,6 +491,7 @@ final class ScannerController extends Notifier<ScannerState> {
       return;
     }
 
+    _cancelAutoCapture();
     _controlOperationActive = true;
     state = state.copyWith(status: ScannerStatus.initializing, failure: null);
     try {
@@ -462,6 +520,7 @@ final class ScannerController extends Notifier<ScannerState> {
 
   /// Records the zoom level at the start of a pinch gesture.
   void beginZoomGesture() {
+    _cancelAutoCapture();
     _zoomGestureStart = state.session?.zoom;
   }
 
@@ -477,7 +536,6 @@ final class ScannerController extends Notifier<ScannerState> {
       session.minimumZoom,
       session.maximumZoom,
     );
-    state = state.copyWith(session: session.copyWith(zoom: requested));
     _pendingZoom = requested;
     if (!_zoomWriteActive) {
       unawaited(_flushZoom());
@@ -499,6 +557,7 @@ final class ScannerController extends Notifier<ScannerState> {
       return;
     }
 
+    _cancelAutoCapture();
     _controlOperationActive = true;
     state = state.copyWith(focusPoint: point, failure: null);
     try {
@@ -561,6 +620,7 @@ final class ScannerController extends Notifier<ScannerState> {
           AppLifecycleState.paused ||
           AppLifecycleState.detached:
         if (state.status == ScannerStatus.ready) {
+          _cancelAutoCapture();
           _lifecycleTransitionActive = true;
           try {
             await _stopDetectionSafely();
@@ -590,10 +650,16 @@ final class ScannerController extends Notifier<ScannerState> {
     bool cameraAlreadyPaused = false,
   }) async {
     if (!detectionAlreadyStopped) {
-      await _stopDetectionSafely();
+      await PipelineTiming.measure<void>(
+        'scanner.crop.stop_live_detection',
+        _stopDetectionSafely,
+      );
     }
     if (!cameraAlreadyPaused) {
-      await _pauseScannerSafely();
+      await PipelineTiming.measure<void>(
+        'scanner.crop.pause_camera',
+        _pauseScannerSafely,
+      );
     }
     if (!ref.mounted) {
       await _discardScannerAssetSafely(page.uri);
@@ -606,10 +672,20 @@ final class ScannerController extends Notifier<ScannerState> {
     );
     late final CropReviewDraft draft;
     try {
-      final created = await _createCropReview(page);
-      draft = await _recoveryRepository.secureCropDraft(created);
-      await _recoveryRepository.save(
-        ScannerRecoverySnapshot(batch: state.batch, cropDraft: draft),
+      final created = await PipelineTiming.measure(
+        'scanner.crop.create_review',
+        () => _createCropReview(page),
+      );
+      draft = await PipelineTiming.measure(
+        'scanner.crop.secure_draft',
+        () => _recoveryRepository.secureCropDraft(created),
+      );
+      await PipelineTiming.measure<void>(
+        'scanner.crop.persist_recovery',
+        () => _recoveryRepository.save(
+          ScannerRecoverySnapshot(batch: state.batch, cropDraft: draft),
+        ),
+        pageCount: state.batch.pages.length,
       );
     } on ScannerFailure {
       await _discardScannerAssetSafely(page.uri);
@@ -721,7 +797,11 @@ final class ScannerController extends Notifier<ScannerState> {
         try {
           final session = state.session;
           if (session != null) {
-            await _setZoom(session, zoom);
+            final applied = await _setZoom(session, zoom);
+            final current = state.session;
+            if (ref.mounted && current != null) {
+              state = state.copyWith(session: current.copyWith(zoom: applied));
+            }
           }
         } on ScannerFailure catch (failure) {
           if (ref.mounted) {
@@ -736,9 +816,95 @@ final class ScannerController extends Notifier<ScannerState> {
   }
 
   void _handleDetection(DocumentDetection detection) {
-    if (ref.mounted && state.status == ScannerStatus.ready) {
-      state = state.copyWith(liveDetection: detection);
+    if (!ref.mounted || state.status != ScannerStatus.ready) {
+      return;
     }
+    state = state.copyWith(liveDetection: detection);
+    final corners = detection.corners;
+    if (detection.strength != DetectionStrength.strong || corners == null) {
+      _cancelAutoCapture();
+      return;
+    }
+
+    final anchor = _autoCaptureAnchor;
+    if (anchor == null ||
+        _maximumCornerMovement(anchor, corners) >
+            _maximumStableCornerMovement) {
+      _autoCaptureAnchor = corners;
+      _stableDetectionFrames = 1;
+      if (_autoCaptureTimer != null) {
+        _cancelAutoCapture(resetAnchor: false);
+      }
+      return;
+    }
+
+    _autoCaptureAnchor = corners;
+    _stableDetectionFrames += 1;
+    if (_stableDetectionFrames >= _stableFrameRequirement &&
+        _autoCaptureTimer == null) {
+      _startAutoCapture();
+    }
+  }
+
+  void _startAutoCapture() {
+    if (!state.controlsEnabled || _autoCaptureTimer != null) {
+      return;
+    }
+    state = state.copyWith(autoCaptureCountdown: _autoCaptureStart);
+    _autoCaptureTimer = Timer.periodic(const Duration(milliseconds: 700), (
+      timer,
+    ) {
+      if (!ref.mounted || !state.controlsEnabled) {
+        _cancelAutoCapture();
+        return;
+      }
+      final detection = state.liveDetection;
+      if (detection == null ||
+          DateTime.now().toUtc().difference(detection.observedAt.toUtc()) >
+              _maximumDetectionAge) {
+        _cancelAutoCapture();
+        return;
+      }
+      final remaining = state.autoCaptureCountdown;
+      if (remaining == null) {
+        _cancelAutoCapture();
+        return;
+      }
+      if (remaining > 1) {
+        state = state.copyWith(autoCaptureCountdown: remaining - 1);
+        return;
+      }
+      _cancelAutoCapture();
+      unawaited(capture());
+    });
+  }
+
+  void _cancelAutoCapture({bool resetAnchor = true}) {
+    _autoCaptureTimer?.cancel();
+    _autoCaptureTimer = null;
+    if (resetAnchor) {
+      _autoCaptureAnchor = null;
+      _stableDetectionFrames = 0;
+    }
+    if (ref.mounted && state.autoCaptureCountdown != null) {
+      state = state.copyWith(autoCaptureCountdown: null);
+    }
+  }
+
+  double _maximumCornerMovement(
+    DocumentCorners previous,
+    DocumentCorners current,
+  ) {
+    var maximum = 0.0;
+    for (var index = 0; index < previous.points.length; index += 1) {
+      final before = previous.points[index];
+      final after = current.points[index];
+      final distance = math.sqrt(
+        math.pow(after.x - before.x, 2) + math.pow(after.y - before.y, 2),
+      );
+      maximum = math.max(maximum, distance);
+    }
+    return maximum;
   }
 
   Future<void> _disposeResources() async {
